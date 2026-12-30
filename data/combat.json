@@ -1,0 +1,17 @@
+{
+  "slime": { "hp": 35.0, "speed": 0.75, "damage": 6.0, "bounty": 6, "xp": 35.0 },
+  "wolf": { "hp": 60.0, "speed": 1.70, "damage": 15.0, "bounty": 14, "xp": 50.0 },
+  "orc": { "hp": 95.0, "speed": 1.35, "damage": 20.0, "bounty": 35, "xp": 70.0 },
+  "demonKnight": { "hp": 160.0, "speed": 1.25, "damage": 28.0, "bounty": 100, "xp": 120.0 },
+  "watchtower": { "arrowDamage": 15.0, "arrowCooldown": 2.0, "range": 7.0, "arrowSpeed": 350.0 },
+  "dungeons": { "tier1Hp": 180.0, "tier2Hp": 260.0, "tier3Hp": 380.0, "clearBountyPerTier": 250 },
+  "campaign": { "stage1Grant": 500, "stage2Grant": 1000, "stage3Grant": 2000 },
+  "invasion": { "intervalDays": 10, "bountyBase": 250, "raiderSpeedMult": 1.15 },
+  "lord": { "maxHp": 180.0, "auraRadius": 5.0, "auraMoraleSave": 0.30, "skillCooldown": 60.0, "woundedDays": 5 },
+  "durability": { "wearNormal": 4.0, "wearHeavy": 12.0, "wearRout": 18.0, "wornThreshold": 30.0, "wornPenalty": 0.80, "slayerKills": 15 },
+  "ward": {
+    "thermalRadius": 6.0, "snareRadius": 7.0, "sanctifiedRadius": 7.0,
+    "fuelPerCore": 4.0, "thermalFuelPerDay": 1.0, "snareFuelPerDay": 1.0, "sanctifiedFuelPerDay": 1.4,
+    "snareSpeedMult": 0.70, "sanctifiedDmgMult": 1.25, "thermalWarmthMult": 0.50
+  }
+}

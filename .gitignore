@@ -20,13 +20,32 @@
 *.mod
 *.smod
 
-# Compiled Static libraries
+# Compiled Static libraries (keep vendored raylib/lib/raylib.lib)
 *.lai
 *.la
 *.a
 *.lib
+!raylib/lib/*.lib
 
-# Executables
+# Executables & debug artifacts
 *.exe
 *.out
 *.app
+*.pdb
+*.ilk
+
+# Build outputs & temporary test folders
+build/
+_tmp_cfg_test/
+
+# Runtime saves, settings, logs & test metadata
+saves/
+savegame*.dat
+savegame*.meta
+settings.cfg
+*.log
+
+# Google Drive shortcuts
+*.gdoc
+*.gsheet
+*.gslides
