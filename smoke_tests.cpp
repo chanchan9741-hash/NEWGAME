@@ -2560,7 +2560,7 @@ int RunSmokeTest() {
 
   // 65. M5-4 Multi-Slot Save Manager & 3-Slot Rolling AutoSave Rotation (T-33)
   {
-    const std::string slotTmpDir = "_tmp_slots_test";
+    const std::string slotTmpDir = (std::filesystem::temp_directory_path() / "mk_smoke_slots").string();
     std::error_code ec;
     std::filesystem::remove_all(slotTmpDir, ec);
 
@@ -2569,7 +2569,7 @@ int RunSmokeTest() {
     sgs.gold = 1111; sgs.currentDay = 2;
     bool slot1Ok = SaveGameToSlot(sgs, 1, slotTmpDir);
     SaveSlotInfo m1 = InspectSaveFile(GetSaveSlotPath(1, slotTmpDir), 1);
-    bool meta1Ok = slot1Ok && m1.exists && m1.gold == 1111 && m1.day == 2 && m1.schemaVersion == 18 && !m1.timestampStr.empty();
+    bool meta1Ok = slot1Ok && m1.exists && m1.gold == 1111 && m1.day == 2 && m1.schemaVersion >= 18 && !m1.timestampStr.empty();
 
     // Rotate 3 daily autosaves: Day 3 -> Day 4 -> Day 5 => auto1=Day5, auto2=Day4, auto3=Day3
     sgs.gold = 2222; sgs.currentDay = 3;
@@ -2595,7 +2595,7 @@ int RunSmokeTest() {
 
   // 66. M5-4 External mods/ Override Loader (T-36): Partial JSON Override, Asset Override & Disabled Mod Skip
   {
-    const std::string tmpMods = "_tmp_mods_test";
+    const std::string tmpMods = (std::filesystem::temp_directory_path() / "mk_smoke_mods").string();
     std::error_code ec;
     std::filesystem::remove_all(tmpMods, ec);
     std::filesystem::create_directories(tmpMods + "/01_gold_mod/data", ec);
@@ -2872,6 +2872,376 @@ int RunSmokeTest() {
       return 1;
   }
 
+  // 71. M6-1 Transparent Attraction Breakdown, Settler Charter, Territory Pop Caps & Adventurer Day-3 Blocker
+  {
+    GameState m6a;
+    InitFrontierMap(m6a, 1, LORD_KNIGHT, false);
+    AttractionBreakdown baseAb = ComputeSettlementAttraction(m6a);
+    bool baseOk = (baseAb.total >= 50 && baseAb.freeBeds >= 1 && baseAb.dailyProgressRate > 0.0f &&
+                   baseAb.blockerReason.empty());
+
+    // Settler Charter boosts attraction +30 and doubles daily immigration rate
+    int goldBefore = m6a.gold;
+    bool chOk = ActivateSettlerCharter(m6a);
+    AttractionBreakdown chAb = ComputeSettlementAttraction(m6a);
+    bool charterEffectOk = chOk && (m6a.gold == goldBefore - GetConfig().sim.settlerCharterCost) &&
+                           (m6a.settlerCharterDays == GetConfig().sim.settlerCharterDays) &&
+                           (chAb.charterBonus == 30) &&
+                           (chAb.dailyProgressRate > baseAb.dailyProgressRate * 1.8f);
+
+    // Territory-scaled pop caps: Lv1(32) < Lv2(52) < Lv3(76)
+    m6a.territoryLevel = 1; int cap1 = GetTerritoryMaxNpcs(m6a);
+    m6a.territoryLevel = 2; int cap2 = GetTerritoryMaxNpcs(m6a);
+    m6a.territoryLevel = 3; int cap3 = GetTerritoryMaxNpcs(m6a);
+    bool capsOk = (cap1 == 32 && cap2 == 52 && cap3 == 76);
+
+    // Adventurer arrival explicitly reports Inn needed, then Day-3 lock when Inn is built on Day 1
+    AdventurerArrivalInfo advNoInn = ComputeAdventurerArrivalInfo(m6a);
+    Building innB; innB.type = ADVENTURER_LODGING; innB.height = GetBuildingHeight(ADVENTURER_LODGING);
+    m6a.grid[22][19] = innB;
+    m6a.currentSeason = SPRING; m6a.currentDay = 1;
+    AdventurerArrivalInfo advDay1 = ComputeAdventurerArrivalInfo(m6a);
+    m6a.currentDay = 3;
+    AdventurerArrivalInfo advDay3 = ComputeAdventurerArrivalInfo(m6a);
+    bool advBlockerOk = !advNoInn.canProgress && !advNoInn.statusReason.empty() &&
+                        !advDay1.canProgress && !advDay1.statusReason.empty() &&
+                        advDay3.canProgress && advDay3.dailyRate > 0.0f;
+
+    if (!check(baseOk && charterEffectOk && capsOk && advBlockerOk,
+               "M6-1 Attraction & Policy: Breakdown, Settler Charter (+30/2x), Territory Pop Caps (32/52/76) & Adventurer blockers verified"))
+      return 1;
+  }
+
+  // 72. M6-1 Physical Gate-Road Immigration & 2-Adult Couple Settlement
+  {
+    GameState m6b;
+    InitFrontierMap(m6b, 1, LORD_KNIGHT, false);
+    int beforeCount = (int)m6b.npcs.size();
+    bool arrived = SpawnImmigrantArrival(m6b);
+    int afterCount = (int)m6b.npcs.size();
+    bool coupleOk = arrived && (afterCount == beforeCount + 2) && (m6b.totalImmigrants == 2);
+    bool gateWalkOk = false;
+    if (coupleOk) {
+      const NPC& c1 = m6b.npcs[beforeCount];
+      const NPC& c2 = m6b.npcs[beforeCount + 1];
+      bool atGate = ((int)c1.gridPos.x == 20 && (int)c1.gridPos.y == 37) ||
+                    ((int)c1.gridPos.x == 37 && (int)c1.gridPos.y == 20);
+      const FamilyAccount* newFa = FindFamilyAccount(m6b, c1.familyId);
+      gateWalkOk = atGate && c1.isArrivingImmigrant && c2.isArrivingImmigrant &&
+                   !c1.path.empty() && (c1.familyId == c2.familyId) &&
+                   (c1.homeX == 19 && c1.homeY == 18) && newFa && newFa->gold >= 40.0f;
+    }
+    if (!check(coupleOk && gateWalkOk,
+               "M6-1 Gate-Road Immigration: 2-adult couple family marches from South/East Gate into vacant Peasant Hut"))
+      return 1;
+  }
+
+  // 73. M6-1 Family 4-Condition Natural Birth, Birth Subsidy, Compressed Lifecycle, Auto-Marriage & Conscription Guard
+  {
+    GameState m6c;
+    InitFrontierMap(m6c, 1, LORD_KNIGHT, false);
+    // Miller family (id=2) lives at (21,22) with 2 adults (2/3 beds -> 1 free bed!)
+    if (FamilyAccount* mfa = FindFamilyAccount(m6c, 2)) {
+      mfa->gold = 80.0f;
+      mfa->birthProgress = 90.0f;
+    }
+    for (auto& n : m6c.npcs) {
+      if (n.familyId == 2) {
+        n.mood = 85.0f;
+        n.familyWorkDone = 10; // Parent mastery -> newborn inherits 50% (=5)
+      }
+    }
+    FamilyBirthStatus stBase = EvaluateFamilyBirthStatus(m6c, 2);
+    ToggleBirthSubsidy(m6c);
+    FamilyBirthStatus stSub = EvaluateFamilyBirthStatus(m6c, 2);
+    bool condAndSubOk = stBase.canProgress && stBase.condHasBed && stBase.condHasCouple &&
+                        stBase.condSurvivalOk && stBase.condMoodWealthOk &&
+                        (stSub.dailyRate > stBase.dailyRate * 1.20f);
+
+    int goldPreBirth = m6c.gold;
+    ProcessDailyPopulationAndLifecycle(m6c);
+    int childIdx = -1;
+    for (size_t i = 0; i < m6c.npcs.size(); ++i) {
+      if (m6c.npcs[i].familyId == 2 && m6c.npcs[i].ageStage == AGE_CHILD) {
+        childIdx = (int)i;
+        break;
+      }
+    }
+    bool birthOk = (childIdx >= 0) && (m6c.totalBirths == 1) &&
+                   (m6c.npcs[childIdx].familyWorkDone == 5) &&
+                   (m6c.gold == goldPreBirth - GetConfig().sim.birthSubsidyCost) &&
+                   !CanNpcConscript(m6c.npcs[childIdx]) &&
+                   (GetNpcAgeWorkMult(m6c.npcs[childIdx], false) == 0.0f) &&
+                   (GetNpcAgeFoodMult(m6c.npcs[childIdx]) == 0.5f);
+
+    // Aging milestones (Child -> Youth -> Adult -> Elder) & Elder conscript block + 1.2x craft
+    if (childIdx >= 0) {
+      m6c.npcs[childIdx].ageDays = 7.5f;
+      ProcessDailyPopulationAndLifecycle(m6c);
+    }
+    bool grewToYouthOk = (childIdx >= 0 && childIdx < (int)m6c.npcs.size() &&
+                          m6c.npcs[childIdx].ageStage == AGE_YOUTH &&
+                          GetNpcAgeWorkMult(m6c.npcs[childIdx], false) > 0.80f);
+
+    NPC elderTest = SpawnCitizen(m6c, 20, 20, 1, "Smith", false);
+    elderTest.ageDays = 82.0f;
+    elderTest.ageStage = AGE_ELDER;
+    bool elderRulesOk = !CanNpcConscript(elderTest) &&
+                        (GetNpcAgeWorkMult(elderTest, true) >= 1.19f) &&
+                        (GetNpcAgeWorkMult(elderTest, false) <= 0.71f);
+
+    // Auto-marriage merges 2 single adults into one family with a free bed
+    GameState m6m;
+    InitFrontierMap(m6m, 1, LORD_KNIGHT, false);
+    m6m.npcs.clear();
+    m6m.families.clear();
+    NPC sA = SpawnCitizen(m6m, 20, 20, 10, "Oak", true);
+    sA.gender = "Male"; sA.ageDays = 25.0f; sA.ageStage = AGE_ADULT; sA.homeX = 21; sA.homeY = 18;
+    NPC sB = SpawnCitizen(m6m, 20, 20, 11, "Ash", true);
+    sB.gender = "Female"; sB.ageDays = 24.0f; sB.ageStage = AGE_ADULT; sB.homeX = 21; sB.homeY = 22;
+    m6m.npcs.push_back(sA);
+    m6m.npcs.push_back(sB);
+    SyncFamilyAccountsFromNpcs(m6m);
+    ProcessDailyPopulationAndLifecycle(m6m);
+    bool marriageOk = (m6m.totalMarriages == 1) && (m6m.npcs[0].familyId == m6m.npcs[1].familyId);
+
+    if (!check(condAndSubOk && birthOk && grewToYouthOk && elderRulesOk && marriageOk,
+               "M6-1 Reproduction & Lifecycle: 4-condition birth, subsidy, 50% mastery, aging stages, elder rules & auto-marriage verified"))
+      return 1;
+  }
+
+  // 74. M6-1 Emigration 2-Day Warning -> Departure & Save V19 Roundtrip + V18 Compatibility
+  {
+    GameState m6e;
+    InitFrontierMap(m6e, 1, LORD_KNIGHT, false);
+    // Drive attraction < 25 & avg mood < 30
+    SetTaxRatePct(m6e, 200);
+    m6e.townMeat = 0; m6e.townPlant = 0; m6e.townFirewood = 0;
+    m6e.settlementUnrest = 80.0f;
+    m6e.recentCitizenDeathDays = 5;
+    for (auto& n : m6e.npcs) n.mood = 15.0f;
+    int popBefore = GetCivilianCount(m6e);
+    ProcessDailyPopulationAndLifecycle(m6e); // Warning Day 1
+    bool warn1Ok = (m6e.emigrationWarningDays == 1 && GetCivilianCount(m6e) == popBefore);
+    ProcessDailyPopulationAndLifecycle(m6e); // Warning Day 2 (banner warning, no departure yet!)
+    bool warn2Ok = (m6e.emigrationWarningDays == 2 && GetCivilianCount(m6e) == popBefore);
+    ProcessDailyPopulationAndLifecycle(m6e); // Day 3 -> Departure!
+    bool departOk = (GetCivilianCount(m6e) == popBefore - 1 && m6e.totalEmigrants == 1);
+
+    // Save V19 full roundtrip
+    m6e.immigrantProgress = 73.5f;
+    m6e.adventurerImmigrantProgress = 41.2f;
+    m6e.settlerCharterDays = 2;
+    m6e.birthSubsidyEnabled = true;
+    m6e.totalBirths = 3;
+    m6e.totalImmigrants = 6;
+    m6e.totalMarriages = 2;
+    if (!m6e.families.empty()) {
+      m6e.families[0].birthProgress = 57.5f;
+      m6e.families[0].birthsCount = 2;
+    }
+    if (!m6e.npcs.empty()) {
+      m6e.npcs[0].ageDays = 4.5f;
+      m6e.npcs[0].ageStage = AGE_CHILD;
+    }
+    const std::string v19Path = "_tmp_v19_test.dat";
+    bool savedV19 = SaveGame(m6e, v19Path);
+    GameState m6l;
+    bool loadedV19 = savedV19 && LoadGame(m6l, v19Path);
+    SaveSlotInfo metaV19 = InspectSaveFile(v19Path, 0);
+    bool v19Ok = loadedV19 && metaV19.schemaVersion >= 19 &&
+                 fabsf(m6l.immigrantProgress - 73.5f) < 0.05f &&
+                 fabsf(m6l.adventurerImmigrantProgress - 41.2f) < 0.05f &&
+                 m6l.settlerCharterDays == 2 && m6l.birthSubsidyEnabled &&
+                 m6l.totalBirths == 3 && m6l.totalImmigrants == 6 &&
+                 m6l.totalEmigrants == 1 && m6l.totalMarriages == 2 &&
+                 !m6l.families.empty() && fabsf(m6l.families[0].birthProgress - 57.5f) < 0.05f &&
+                 m6l.families[0].birthsCount == 2 &&
+                 !m6l.npcs.empty() && fabsf(m6l.npcs[0].ageDays - 4.5f) < 0.05f &&
+                 m6l.npcs[0].ageStage == AGE_CHILD;
+    {
+      std::error_code ec;
+      std::filesystem::remove(v19Path, ec);
+      std::filesystem::remove(v19Path + ".meta", ec);
+    }
+
+    if (!check(warn1Ok && warn2Ok && departOk && v19Ok,
+               "M6-1 Emigration & Save V19: 2-day warning -> Day-3 departure & V19 roundtrip persistence verified"))
+      return 1;
+  }
+
+  // 75. M6-2 12 Personal Traits, Stress Dynamics & Tavern Stress Relief
+  {
+    bool traitsOk = (GetTraitWorkSpeedMult(PTRAIT_DILIGENT, false) > 1.14f) &&
+                    (GetTraitWorkSpeedMult(PTRAIT_LAZY, false) < 0.86f) &&
+                    (GetTraitWorkSpeedMult(PTRAIT_BOOKWORM, true) > 1.19f) &&
+                    (GetTraitFoodDrainMult(PTRAIT_FRUGAL) < 0.86f) &&
+                    (GetTraitFoodDrainMult(PTRAIT_GLUTTON) > 1.24f) &&
+                    (GetTraitIllnessRiskMult(PTRAIT_STURDY) < 0.51f) &&
+                    (GetTraitIllnessRiskMult(PTRAIT_FRAIL) > 1.39f) &&
+                    (GetTraitMoodOffset(PTRAIT_OPTIMIST) >= 12.0f) &&
+                    (GetTraitStressGainMult(PTRAIT_OPTIMIST) < 0.76f) &&
+                    (GetTraitCombatAtkMult(PTRAIT_BRAVE) > 1.14f) &&
+                    (GetTraitMoraleDrainMult(PTRAIT_BRAVE) < 0.71f) &&
+                    (GetTraitMoraleDrainMult(PTRAIT_TIMID) > 1.29f);
+    GameState m62t;
+    InitFrontierMap(m62t, 1, LORD_KNIGHT, false);
+    // Verify all 5 starting citizens have distinct traits and Sturdy grants +15 Max HP
+    bool starterTraitsOk = (m62t.npcs.size() >= 5 && m62t.npcs[0].personalTrait == PTRAIT_DILIGENT &&
+                            m62t.npcs[1].personalTrait == PTRAIT_STURDY &&
+                            GetAdventurerMaxHp(m62t.npcs[1]) >= 114.9f);
+
+    // High stress increases under high tax & low mood; resets when Festival or Infirmary applied
+    SetTaxRatePct(m62t, 180);
+    m62t.npcs[0].mood = 25.0f;
+    m62t.npcs[0].stress = 50.0f;
+    ProcessDailyHealthStressAndFestivals(m62t);
+    bool stressRiseOk = (m62t.npcs[0].stress > 50.0f);
+
+    if (!check(traitsOk && starterTraitsOk && stressRiseOk,
+               "M6-2 Traits & Stress: All 12 personal traits, HP/work/morale multipliers & stress progression verified"))
+      return 1;
+  }
+
+  // 76. M6-2 Disease, Infirmary Building, Autonomous Patient Treatment & Emergency Sanitation
+  {
+    GameState m62i;
+    InitFrontierMap(m62i, 1, LORD_KNIGHT, false);
+    AttractionBreakdown abBefore = ComputeSettlementAttraction(m62i);
+    Building inf;
+    inf.type = INFIRMARY;
+    inf.color = GetBuildingColorSafe(INFIRMARY);
+    inf.height = GetBuildingHeightSafe(INFIRMARY);
+    m62i.grid[22][22] = inf;
+    AttractionBreakdown abAfter = ComputeSettlementAttraction(m62i);
+    bool infMetaOk = HasActiveInfirmary(m62i) && (GetBuildingCostSafe(INFIRMARY) == 260) &&
+                     (abAfter.infraBonus == abBefore.infraBonus + 8);
+
+    // Sick citizen auto-routes to Infirmary and gets cured!
+    NPC& sick = m62i.npcs[0];
+    sick.gridPos = Vector2{ 22.0f, 22.0f };
+    sick.illness = ILLNESS_FEVER;
+    sick.illnessDays = 1;
+    sick.health = 50.0f;
+    sick.stress = 60.0f;
+    sick.isIdle = true;
+    sick.idleTimer = 0.0f;
+    int selD = -1;
+    for (int step = 0; step < 30; ++step) {
+      UpdateNPCs(m62i, 0.25f, 1.0f, false, selD);
+    }
+    bool curedOk = (sick.illness == ILLNESS_NONE) && (m62i.totalPatientsCured >= 1) &&
+                   (sick.health > 80.0f) && (sick.stress < 45.0f);
+
+    // Emergency Sanitation activates 3d quarantine & eases sick citizens
+    m62i.npcs[1].illness = ILLNESS_COLD;
+    m62i.npcs[1].illnessDays = 0;
+    int gBeforeSan = m62i.gold;
+    bool sanOk = TriggerEmergencySanitation(m62i) && (m62i.sanitationDays == 3) &&
+                 (m62i.gold == gBeforeSan - GetConfig().sim.sanitationCostGold) &&
+                 (m62i.npcs[1].illnessDays == 2);
+
+    if (!check(infMetaOk && curedOk && sanOk,
+               "M6-2 Infirmary & Disease: Building metadata, +8 attraction, auto-healing & emergency sanitation verified"))
+      return 1;
+  }
+
+  // 77. M6-2 4 Seasonal Village Festivals (Spring / Summer / Autumn / Winter effects & cooldown)
+  {
+    GameState m62f;
+    InitFrontierMap(m62f, 1, LORD_KNIGHT, false);
+    m62f.gold = 1000;
+    m62f.townPlant = 100;
+
+    // Spring Planting Feast: +35% birth speed & stress drop
+    m62f.currentSeason = SPRING;
+    m62f.npcs[0].stress = 60.0f;
+    FamilyBirthStatus bPre = EvaluateFamilyBirthStatus(m62f, 2);
+    bool sprOk = HostSeasonalFestival(m62f);
+    FamilyBirthStatus bPost = EvaluateFamilyBirthStatus(m62f, 2);
+    bool springEffectOk = sprOk && (m62f.activeFestival == FESTIVAL_SPRING_SOWING) &&
+                          (m62f.festivalDaysLeft == 2) && (m62f.npcs[0].stress <= 26.0f) &&
+                          (bPost.dailyRate > bPre.dailyRate * 1.25f) &&
+                          !CanHostSeasonalFestival(m62f); // Cooldown/active blocks double host
+
+    // Summer Tourney: +20 Guild Renown & 2x Adventurer arrival rate
+    m62f.festivalDaysLeft = 0; m62f.festivalCooldownDays = 0; m62f.activeFestival = FESTIVAL_NONE;
+    m62f.currentSeason = SUMMER;
+    Building innF; innF.type = ADVENTURER_LODGING; innF.height = GetBuildingHeightSafe(ADVENTURER_LODGING);
+    m62f.grid[22][19] = innF;
+    AdventurerArrivalInfo aPre = ComputeAdventurerArrivalInfo(m62f);
+    int repPre = m62f.guildReputation;
+    bool sumOk = HostSeasonalFestival(m62f);
+    AdventurerArrivalInfo aPost = ComputeAdventurerArrivalInfo(m62f);
+    bool summerEffectOk = sumOk && (m62f.guildReputation == repPre + 20) &&
+                          (aPost.dailyRate > aPre.dailyRate * 1.8f);
+
+    // Autumn Harvest: +20 attraction & -15 unrest
+    m62f.festivalDaysLeft = 0; m62f.festivalCooldownDays = 0; m62f.activeFestival = FESTIVAL_NONE;
+    m62f.currentSeason = AUTUMN;
+    m62f.settlementUnrest = 35.0f;
+    bool autOk = HostSeasonalFestival(m62f) && (m62f.settlementUnrest <= 20.1f) &&
+                 (ComputeSettlementAttraction(m62f).charterBonus >= 20);
+
+    // Winter Solstice: clears Winter Cold & Frostbite
+    m62f.festivalDaysLeft = 0; m62f.festivalCooldownDays = 0; m62f.activeFestival = FESTIVAL_NONE;
+    m62f.currentSeason = WINTER;
+    m62f.npcs[0].hasFrostbite = true;
+    m62f.npcs[0].illness = ILLNESS_COLD;
+    bool winOk = HostSeasonalFestival(m62f) && !m62f.npcs[0].hasFrostbite &&
+                 (m62f.npcs[0].illness == ILLNESS_NONE) && (m62f.totalFestivalsHeld == 4);
+
+    if (!check(springEffectOk && summerEffectOk && autOk && winOk,
+               "M6-2 4 Seasonal Festivals: Spring/Summer/Autumn/Winter buffs, renown, unrest & cold cure verified"))
+      return 1;
+  }
+
+  // 78. M6-2 Save V20 Roundtrip (Traits, Stress, Illness, Infirmary, Festivals & Sanitation)
+  {
+    GameState s20;
+    InitFrontierMap(s20, 1, LORD_KNIGHT, false);
+    Building infS;
+    infS.type = INFIRMARY;
+    infS.color = GetBuildingColorSafe(INFIRMARY);
+    infS.height = GetBuildingHeightSafe(INFIRMARY);
+    s20.grid[22][22] = infS;
+    s20.activeFestival = FESTIVAL_AUTUMN_HARVEST;
+    s20.festivalDaysLeft = 2;
+    s20.festivalCooldownDays = 5;
+    s20.totalFestivalsHeld = 3;
+    s20.totalPatientsCured = 7;
+    s20.sanitationDays = 2;
+    s20.npcs[0].personalTrait = PTRAIT_BRAVE;
+    s20.npcs[0].stress = 63.5f;
+    s20.npcs[0].illness = ILLNESS_WOUND_INFECT;
+    s20.npcs[0].illnessDays = 2;
+
+    const std::string v20Path = "_tmp_v20_test.dat";
+    bool saved20 = SaveGame(s20, v20Path);
+    GameState l20;
+    bool loaded20 = saved20 && LoadGame(l20, v20Path);
+    SaveSlotInfo meta20 = InspectSaveFile(v20Path, 0);
+    bool v20Ok = loaded20 && meta20.schemaVersion == 20 &&
+                 l20.grid[22][22].type == INFIRMARY &&
+                 l20.activeFestival == FESTIVAL_AUTUMN_HARVEST &&
+                 l20.festivalDaysLeft == 2 && l20.festivalCooldownDays == 5 &&
+                 l20.totalFestivalsHeld == 3 && l20.totalPatientsCured == 7 &&
+                 l20.sanitationDays == 2 &&
+                 !l20.npcs.empty() && l20.npcs[0].personalTrait == PTRAIT_BRAVE &&
+                 fabsf(l20.npcs[0].stress - 63.5f) < 0.05f &&
+                 l20.npcs[0].illness == ILLNESS_WOUND_INFECT &&
+                 l20.npcs[0].illnessDays == 2;
+    {
+      std::error_code ec;
+      std::filesystem::remove(v20Path, ec);
+      std::filesystem::remove(v20Path + ".meta", ec);
+    }
+
+    if (!check(v20Ok,
+               "M6-2 Save V20: Traits, Stress, Illness, Infirmary tile, Festivals & Sanitation roundtrip verified"))
+      return 1;
+  }
+
   std::cout << "ALL SMOKE TESTS PASSED.\n";
   return 0;
 }
@@ -2987,6 +3357,7 @@ int RunBalanceSim(int days, int runs) {
     std::cout << "[BALANCE] Seed=" << seed << " Days=" << bgs.totalDaysElapsed
               << " Gold=" << bgs.gold << " (Min=" << minGold << ",Max=" << maxGold << ")"
               << " Civ=" << aliveCiv << " Adv=" << aliveAdv << "(Promo=" << promotedAdv << ")"
+              << " Imm=" << bgs.totalImmigrants << " Birth=" << bgs.totalBirths << " Emig=" << bgs.totalEmigrants
               << " Kills=" << bgs.totalMonstersKilled
               << " Unpaid=" << bgs.econ.unpaidWageEvents
               << " AutoUpg=" << bgs.autonomousUpgradesCount

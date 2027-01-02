@@ -1,4 +1,5 @@
 #include "assets.h"
+#include "art3d_baker.h"
 #include "config.h"
 #include "utils.h"
 #include <cmath>
@@ -187,11 +188,22 @@ void LoadGameAssets() {
     g_assets.icEmoteCamp           = LoadTexSafe("icons/icon_cbt_camp.png");
     g_assets.icEmoteHeal           = LoadTexSafe("icons/icon_cbt_heal.png");
 
+    // M7 Option 3 Live In-Game 3D (.glb) -> Pixel Shader Baker!
+    // Initializes modular 3D character/gear cache & live-bakes 3D Blacksmith building on GPU!
+    if (InitArt3DBaker()) {
+        Texture2D bld3d = BakeBlacksmithTexture2D(144);
+        if (bld3d.id > 0) {
+            UnloadTexSafe(g_assets.bldBlacksmith);
+            g_assets.bldBlacksmith = bld3d;
+        }
+    }
+
     g_assets.loaded = true;
 }
 
 void UnloadGameAssets() {
     if (!g_assets.loaded) return;
+    ShutdownArt3DBaker();
     UnloadTexSafe(g_assets.unitFemaleBase);
     UnloadTexSafe(g_assets.unitFemalePeasant);
     UnloadTexSafe(g_assets.unitFemaleArtisan);
@@ -495,6 +507,10 @@ bool DrawModularUnitSprite(const NPC& npc, Vector2 footPos, bool isBusy, float t
     if (!g_assets.loaded) return false;
     bool isMale = (npc.gender == "Male");
     float humanH = npc.isLord ? 39.0f : (npc.isAdventurer ? 36.0f : (isMale ? 34.0f : 32.0f));
+    if (!npc.isLord && !npc.isAdventurer) {
+        if (npc.ageStage == AGE_CHILD) humanH *= 0.72f;
+        else if (npc.ageStage == AGE_YOUTH) humanH *= 0.92f;
+    }
 
     // True 4-direction facing from NPC runtime state: 0=SE, 1=SW, 2=NE, 3=NW
     int dir = npc.facingDir;
@@ -505,6 +521,84 @@ bool DrawModularUnitSprite(const NPC& npc, Vector2 footPos, bool isBusy, float t
     Color bodyTint = WHITE;
     if (npc.hitFlashTimer > 0.09f) bodyTint = Color{ 255, 220, 215, 255 };
     else if (npc.hasFrostbite || npc.warmth < 25.0f) bodyTint = Color{ 205, 228, 255, 255 };
+
+    // === M7 OPTION 3: LIVE IN-GAME 3D (.glb) -> PIXEL SHADER CACHED UNIT RENDERER ===
+    // Dynamically dresses each NPC in their actual 3D armor/class/hair/helm/weapon/shield & caches on GPU!
+    if (IsArt3DBakerReady()) {
+        const BakedCharSheets3D* sheets3d = GetOrBakeNpcSheets3D(npc);
+        if (sheets3d && sheets3d->valid) {
+            const RenderTexture2D& sh = isBack ? sheets3d->back512 : sheets3d->front512;
+            bool moving = (!npc.path.empty() && npc.targetNodeIndex < (int)npc.path.size());
+            int frameIdx = 0;
+            float strideHop = 0.0f;
+            float lungeX = 0.0f;
+            float lungeY = 0.0f;
+            float breathSX = 1.0f;
+            float breathSY = 1.0f;
+
+            if (npc.isSleeping) {
+                float cellDraw = humanH / 0.66f;
+                DrawEllipse((int)(footPos.x + npc.knockbackX), (int)(footPos.y + npc.knockbackY) + 1,
+                            (int)(humanH * 0.34f), (int)(humanH * 0.13f), Color{ 8, 10, 14, 110 });
+                Rectangle src{ 0.0f, 256.0f, flipX ? -256.0f : 256.0f, -256.0f };
+                Rectangle dst{ footPos.x + npc.knockbackX, footPos.y + npc.knockbackY - cellDraw * 0.18f, cellDraw * 0.92f, cellDraw * 0.92f };
+                DrawTexturePro(sh.texture, src, dst, Vector2{ dst.width * 0.5f, dst.height * 0.55f },
+                               flipX ? 74.0f : -74.0f, Color{ 210, 218, 238, 255 });
+                return true;
+            }
+
+            if (npc.attackAnimTimer > 0.0f) {
+                if (npc.attackAnimKind == 2 && !isBack) {
+                    Color runeCol = (npc.advClass == ADV_CLERIC) ? COLOR_GOLD : Color{ 138, 198, 255, 220 };
+                    float rPulse = 1.0f + 0.14f * sinf(time * 16.0f);
+                    DrawEllipse((int)footPos.x, (int)footPos.y + 1, (int)(16.0f * rPulse), (int)(7.5f * rPulse), Color{ runeCol.r, runeCol.g, runeCol.b, 55 });
+                    DrawEllipseLines((int)footPos.x, (int)footPos.y + 1, 16.0f * rPulse, 7.5f * rPulse, runeCol);
+                    strideHop = 1.5f * sinf(time * 10.0f);
+                    frameIdx = 3;
+                } else if (npc.attackAnimTimer > 0.28f) {
+                    frameIdx = 0;
+                    lungeX = flipX ? 2.0f : -2.0f;
+                } else if (npc.attackAnimTimer > 0.08f) {
+                    frameIdx = 3;
+                    lungeX = flipX ? -4.5f : 4.5f;
+                    lungeY = isBack ? -2.2f : 2.2f;
+                } else {
+                    frameIdx = 0;
+                }
+            } else if (isBusy && !moving) {
+                float cyc = fmodf(time * 2.2f + (float)npc.id * 0.37f, 1.0f);
+                frameIdx = (cyc > 0.62f) ? 3 : 0;
+            } else if (moving) {
+                static const int walkSeq[4] = { 0, 1, 0, 2 };
+                float wPhase = npc.walkTimer * 7.6f;
+                frameIdx = walkSeq[((int)wPhase) & 3];
+                strideHop = fabsf(sinf(wPhase * 1.5708f)) * 2.2f;
+            } else {
+                frameIdx = 0;
+                float b = sinf(time * 2.8f + (float)npc.id * 1.13f);
+                breathSY = 1.0f + 0.020f * b;
+                breathSX = 1.0f - 0.012f * b;
+            }
+
+            // Slightly larger cellDraw (humanH / 0.66f) accounts for generous 2.15 ortho weapon/hair framing
+            float cellDraw = humanH / 0.66f;
+            float drawW = cellDraw * breathSX;
+            float drawH = cellDraw * breathSY;
+            float fx = footPos.x + npc.knockbackX + lungeX;
+            float fy = footPos.y + npc.knockbackY + lungeY;
+            float shScale = 1.0f - strideHop * 0.03f;
+            DrawEllipse((int)fx, (int)fy + 1, (int)(humanH * 0.24f * shScale), (int)(humanH * 0.095f * shScale), Color{ 8, 10, 14, 118 });
+
+            int col = frameIdx % 2;
+            int row = frameIdx / 2;
+            float srcX = (float)(col * 256);
+            float srcY = (float)((1 - row) * 256);
+            Rectangle src{ srcX, srcY, flipX ? -256.0f : 256.0f, -256.0f };
+            Rectangle dst{ fx - drawW * 0.50f, fy - strideHop - drawH * 0.855f, drawW, drawH };
+            DrawTexturePro(sh.texture, src, dst, Vector2{ 0.0f, 0.0f }, 0.0f, bodyTint);
+            return true;
+        }
+    }
 
     // --- SPECIAL POSE 1: SLEEPING / LYING DOWN (F3 of actions sheet) ---
     if (npc.isSleeping) {
@@ -879,6 +973,7 @@ const Texture2D* GetBuildingIconTex(BuildingType bt) {
         case WATCHTOWER:         return (g_assets.icBldTower.id > 0)    ? &g_assets.icBldTower    : nullptr;
         case WARD_PYLON:         return (g_assets.icBldWard.id > 0)     ? &g_assets.icBldWard     : nullptr;
         case MEMORIAL:           return (g_assets.icBldMemorial.id > 0) ? &g_assets.icBldMemorial : nullptr;
+        case INFIRMARY:          return (g_assets.icEmoteHeal.id > 0)   ? &g_assets.icEmoteHeal   : nullptr;
         case FENCE:              return (g_assets.icBldWall.id > 0)     ? &g_assets.icBldWall     : nullptr;
         case TOWN_SQUARE:        return (g_assets.icBldMarket.id > 0)   ? &g_assets.icBldMarket   : nullptr;
         default:                 return nullptr;

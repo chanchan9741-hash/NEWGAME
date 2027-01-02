@@ -49,6 +49,7 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
         if (gs.researchTax) civicMult *= cfg.economy.taxResearchMult;
         if (gs.factionRep[FACTION_CROWN] >= 75) civicMult *= 1.15f;
         else if (gs.factionRep[FACTION_CROWN] < 30) civicMult *= 0.80f; // Crown Audit penalty
+        if (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_AUTUMN_HARVEST) civicMult *= 1.25f;
         if (gs.activeLegacyPerk == ENDING_IMPERIAL_MARGRAVE) civicMult *= 1.25f;
         if (gs.challengeFailed && gs.ruleset.challenge == CHALLENGE_IRON_TREASURY) civicMult *= 0.70f;
         if (gs.settlementUnrest >= 75.0f) {
@@ -232,6 +233,10 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
             }
         }
 
+        // M6-1 & M6-2: Daily Aging, Marriage, Natural Births, Health/Stress, Contagion & Festivals
+        ProcessDailyPopulationAndLifecycle(gs);
+        ProcessDailyHealthStressAndFestivals(gs);
+
         // Roll daily economy stats & Prosperity AFTER all daily fiscal events (accurate Day N snapshot!)
         gs.prosperityScore = ComputeSettlementProsperity(gs);
         gs.econ.lastDayTax = gs.econ.dailyTax;
@@ -376,6 +381,7 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
     float biomeFarmMult = GetBiomeFarmGrowthMult(gs.currentBiome);
     if (gs.currentWeather == WEATHER_RAIN) biomeFarmMult *= 1.35f;
     else if (gs.currentWeather == WEATHER_DROUGHT) biomeFarmMult *= 0.70f;
+    if (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_SPRING_SOWING) biomeFarmMult *= 1.40f;
     float backyardInterval = fmaxf(5.0f, cfg.sim.backyardProduceInterval);
     float wardFuelMult = (IsLordPassiveActive(gs) && gs.lordOrigin == LORD_SCHOLAR) ? 0.80f : 1.0f;
     if (HasEdict(gs, EDICT_ARCANE_MINING)) wardFuelMult *= 0.65f;
@@ -536,18 +542,13 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
     }
 
     // 6. Housing & Guard Auto-Sync
-    int lodgingsCount = 0;
     int watchtowerCount = 0;
     for (int y = 0; y < GRID_SIZE; ++y) {
         for (int x = 0; x < GRID_SIZE; ++x) {
             if (gs.grid[y][x].isRuined) continue;
-            if (gs.grid[y][x].type == ADVENTURER_LODGING) lodgingsCount++;
             if (gs.grid[y][x].type == WATCHTOWER) watchtowerCount++;
         }
     }
-    int housingCapacity = GetTotalHousingCapacity(gs);
-    int housingAdventurerCapacity = lodgingsCount * 4; // 1 Inn houses a full 4-member party!
-    int maxNpcs = cfg.sim.maxNpcs;
 
     {
         int currentGuards = 0;
@@ -556,7 +557,8 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
 
         if (currentGuards < watchtowerCount && gs.gold >= effGuardWage) {
             for (auto& npc : gs.npcs) {
-                if (!npc.isLord && !npc.isGuard && !npc.isAdventurer && !npc.isMilitia && !npc.isSleeping) {
+                if (!npc.isLord && !npc.isGuard && !npc.isAdventurer && !npc.isMilitia && !npc.isSleeping &&
+                    npc.ageStage != AGE_CHILD && npc.ageStage != AGE_ELDER) {
                     npc.isGuard = true;
                     npc.isWorking = false;
                     npc.isForaging = false;
@@ -587,77 +589,29 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
         }
     }
 
-    // 7. Immigrant & Adventurer Spawners (Civilian housing counts civilians only; scaled by Prosperity & Festival!)
-    float prospImmMult = (gs.prosperityScore >= 60) ? 0.80f : (gs.prosperityScore < 25 ? 1.30f : 1.0f);
-    int currentCivilians = 0;
-    for (const auto& person : gs.npcs) if (!person.isAdventurer && !person.isLord) currentCivilians++;
-    if (currentCivilians < housingCapacity && (int)gs.npcs.size() < maxNpcs) {
-        timers.immigrantTimer += dt * timeScale;
-        if (timers.immigrantTimer >= cfg.sim.immigrantInterval * prospImmMult) {
-            timers.immigrantTimer = 0.0f;
-            // Match actual Peasant Hut vacancy so new citizens never strand homeless when huts are family-full!
-            bool hasFreeFamSlot = false;
-            int joinableFamId = 0;
-            std::string joinableFamName;
-            for (int hy = 0; hy < GRID_SIZE; ++hy) {
-                for (int hx = 0; hx < GRID_SIZE; ++hx) {
-                    const Building& hb = gs.grid[hy][hx];
-                    if (hb.isRuined || hb.type != PEASANT_HUT) continue;
-                    int occ = 0;
-                    std::vector<int> hfams;
-                    for (const auto& p : gs.npcs) {
-                        if (!p.isLord && p.homeX == hx && p.homeY == hy) {
-                            occ++;
-                            if (!p.isAdventurer && p.familyId > 0 &&
-                                std::find(hfams.begin(), hfams.end(), p.familyId) == hfams.end()) {
-                                hfams.push_back(p.familyId);
-                            }
-                        }
-                    }
-                    if (occ >= GetHousePopCapacity(hb.level)) continue;
-                    if ((int)hfams.size() < GetHouseFamilyCapacity(hb.level)) hasFreeFamSlot = true;
-                    if (joinableFamId == 0 && !hfams.empty()) {
-                        joinableFamId = hfams[0];
-                        joinableFamName = GetFamilyNameById(gs, joinableFamId);
-                    }
-                }
+    // 7. M6-1 Transparent Immigrant & Adventurer Spawners (Persisted Progress + Gate-Road Entry!)
+    {
+        AttractionBreakdown ab = ComputeSettlementAttraction(gs);
+        if (ab.dailyProgressRate > 0.0f) {
+            gs.immigrantProgress += (ab.dailyProgressRate / dayDuration) * dt * timeScale;
+            if (gs.immigrantProgress >= 100.0f) {
+                gs.immigrantProgress = fmaxf(0.0f, gs.immigrantProgress - 100.0f);
+                SpawnImmigrantArrival(gs);
             }
-            int targetFamId = 0;
-            std::string targetFamName;
-            if (!hasFreeFamSlot || (joinableFamId > 0 && GetRandomValue(0, 1) == 0)) {
-                targetFamId = joinableFamId;
-                targetFamName = joinableFamName;
-            }
-            gs.npcs.push_back(SpawnCitizen(gs, 20, 18, targetFamId, targetFamName));
-            ShowBanner(gs, TR("환영: 새로운 가족 주민이 영지에 합류했습니다!",
-                              "WELCOME: A new family member arrived in your keep!"), COLOR_MOOD, 3.0f);
+        } else {
+            gs.immigrantProgress = fmaxf(0.0f, gs.immigrantProgress - (12.0f / dayDuration) * dt * timeScale);
         }
-    } else {
-        timers.immigrantTimer = 0.0f;
-    }
 
-    int currentAdventurers = 0;
-    for (const auto& person : gs.npcs) if (person.isAdventurer) currentAdventurers++;
-    if (currentAdventurers < housingAdventurerCapacity && (int)gs.npcs.size() < maxNpcs && raidsUnlocked) {
-        float advInt = cfg.sim.adventurerImmigrantInterval * prospImmMult * (HasEdict(gs, EDICT_FREE_PORT) ? 0.50f : 1.0f);
-        if (gs.marketRegime == MARKET_GUILD_FESTIVAL) advInt *= 0.70f;
-        if (gs.factionRep[FACTION_ADVENTURERS] < 30) advInt *= 2.0f; // Guild Boycott slows arrivals!
-        timers.adventurerImmigrantTimer += dt * timeScale;
-        if (timers.adventurerImmigrantTimer >= advInt) {
-            timers.adventurerImmigrantTimer = 0.0f;
-            NPC adv = SpawnAdventurer(gs, 20, 18);
-            if (gs.factionRep[FACTION_CLERGY] < 30 && adv.advClass == ADV_CLERIC) {
-                adv.advClass = ADV_WARRIOR; // Clergy Interdict: Clerics refuse to join!
-                adv.health = GetAdventurerMaxHp(adv);
+        AdventurerArrivalInfo advInfo = ComputeAdventurerArrivalInfo(gs);
+        if (advInfo.canProgress && advInfo.dailyRate > 0.0f) {
+            gs.adventurerImmigrantProgress += (advInfo.dailyRate / dayDuration) * dt * timeScale;
+            if (gs.adventurerImmigrantProgress >= 100.0f) {
+                gs.adventurerImmigrantProgress = fmaxf(0.0f, gs.adventurerImmigrantProgress - 100.0f);
+                SpawnAdventurerArrival(gs);
             }
-            if (gs.factionRep[FACTION_ADVENTURERS] >= 75) adv.adventurerLevel = std::max(adv.adventurerLevel, 2);
-            gs.npcs.push_back(adv);
-            UpdateAdventurerParties(gs);
-            ShowBanner(gs, TR("환영: 새로운 모험가가 여관에 도착했습니다!",
-                              "WELCOME: A new Adventurer arrived at the Inn!"), COLOR_INN, 3.0f);
+        } else {
+            gs.adventurerImmigrantProgress = fmaxf(0.0f, gs.adventurerImmigrantProgress - (10.0f / dayDuration) * dt * timeScale);
         }
-    } else {
-        timers.adventurerImmigrantTimer = 0.0f;
     }
 
     // 8. NPC AI & Military/Dungeons/Campaign Update + Ambient & Combat VFX
@@ -873,11 +827,12 @@ void StepWorldSimulation(GameState& gs, UIState& ui, float dt, float timeScale,
                             for (const auto& om : gs.monsters) {
                                 if (GridDist(om.gridPos.x, om.gridPos.y, victim.gridPos.x, victim.gridPos.y) <= 1.8f) nearbyHostiles++;
                             }
+                            float traitMoraleMult = GetTraitMoraleDrainMult(victim.personalTrait);
                             if (nearbyHostiles >= 2 && !formStats.flankImmune) {
                                 dmg *= 1.20f;
-                                victim.morale = fmaxf(0.0f, victim.morale - 6.0f * moraleMult);
+                                victim.morale = fmaxf(0.0f, victim.morale - 6.0f * moraleMult * traitMoraleMult);
                             }
-                            victim.morale = fmaxf(0.0f, victim.morale - (fmaxf(2.0f, dmg * 0.45f) + extraMoraleShock) * moraleMult);
+                            victim.morale = fmaxf(0.0f, victim.morale - (fmaxf(2.0f, dmg * 0.45f) + extraMoraleShock) * moraleMult * traitMoraleMult);
                         }
                         victim.health = fmaxf(0.0f, victim.health - dmg);
                         victim.mood = fmaxf(0.0f, victim.mood - 15.0f);

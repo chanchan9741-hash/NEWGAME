@@ -34,7 +34,7 @@ static void WriteSaveMetaSidecar(const GameState& gs, const std::string& path) {
   std::snprintf(tbuf, sizeof(tbuf), "%04d-%02d-%02d %02d:%02d",
                 localTm.tm_year + 1900, localTm.tm_mon + 1, localTm.tm_mday,
                 localTm.tm_hour, localTm.tm_min);
-  out << "version=18\n";
+  out << "version=20\n";
   out << "year=" << gs.currentYear << "\n";
   out << "season=" << (int)gs.currentSeason << "\n";
   out << "day=" << gs.currentDay << "\n";
@@ -76,7 +76,7 @@ bool SaveGame(const GameState &gs, const std::string &path) {
   std::ofstream out(tmpPath, std::ios::trunc);
   if (!out.is_open()) return false;
 
-  out << "MEDIEVAL_KEEP_SAVE_V18\n";
+  out << "MEDIEVAL_KEEP_SAVE_V20\n";
     out << gs.gold << " " << gs.townMeat << " " << gs.townPlant << " " << gs.townFirewood << " "
         << gs.townSlimeball << " " << gs.townBone << " " << gs.townLeather << " " << gs.townDarkCore << " "
         << gs.townWeapons << " " << gs.townRareWeapons << " " << gs.townIronArmor << " " << gs.townRunicArmor << " "
@@ -335,6 +335,31 @@ bool SaveGame(const GameState &gs, const std::string &path) {
     }
     out << fogStr << "\n";
 
+    // V19 M6-1 Transparent Immigration, Lifecycle & Family Natural Birth State
+    out << gs.immigrantProgress << " " << gs.adventurerImmigrantProgress << " "
+        << gs.settlerCharterDays << " " << (gs.birthSubsidyEnabled ? 1 : 0) << " "
+        << gs.emigrationWarningDays << " " << gs.recentCitizenDeathDays << " "
+        << gs.totalBirths << " " << gs.totalImmigrants << " "
+        << gs.totalEmigrants << " " << gs.totalMarriages << "\n";
+    out << gs.families.size() << "\n";
+    for (const auto& fa : gs.families) {
+        out << fa.birthProgress << " " << fa.birthsCount << "\n";
+    }
+    out << gs.npcs.size() << "\n";
+    for (const auto& n : gs.npcs) {
+        out << n.ageDays << " " << (int)n.ageStage << "\n";
+    }
+
+    // V20 M6-2 Personal Traits (12), Stress, Illness/Infirmary & Seasonal Festivals
+    out << (int)gs.activeFestival << " " << gs.festivalDaysLeft << " "
+        << gs.festivalCooldownDays << " " << gs.totalFestivalsHeld << " "
+        << gs.totalPatientsCured << " " << gs.sanitationDays << "\n";
+    out << gs.npcs.size() << "\n";
+    for (const auto& n : gs.npcs) {
+        out << (int)n.personalTrait << " " << n.stress << " "
+            << (int)n.illness << " " << n.illnessDays << "\n";
+    }
+
   out.flush();
   bool ok = out.good();
   out.close();
@@ -370,8 +395,11 @@ bool LoadGame(GameState &gs, const std::string &path) {
         header != "MEDIEVAL_KEEP_SAVE_V12" && header != "MEDIEVAL_KEEP_SAVE_V13" &&
         header != "MEDIEVAL_KEEP_SAVE_V14" && header != "MEDIEVAL_KEEP_SAVE_V15" &&
         header != "MEDIEVAL_KEEP_SAVE_V16" && header != "MEDIEVAL_KEEP_SAVE_V17" &&
-        header != "MEDIEVAL_KEEP_SAVE_V18") return false;
-    bool isV18 = (header == "MEDIEVAL_KEEP_SAVE_V18");
+        header != "MEDIEVAL_KEEP_SAVE_V18" && header != "MEDIEVAL_KEEP_SAVE_V19" &&
+        header != "MEDIEVAL_KEEP_SAVE_V20") return false;
+    bool isV20 = (header == "MEDIEVAL_KEEP_SAVE_V20");
+    bool isV19 = (header == "MEDIEVAL_KEEP_SAVE_V19" || isV20);
+    bool isV18 = (header == "MEDIEVAL_KEEP_SAVE_V18" || isV19);
     bool isV17 = (header == "MEDIEVAL_KEEP_SAVE_V17" || isV18);
     bool isV16 = (header == "MEDIEVAL_KEEP_SAVE_V16" || isV17);
     bool isV15 = (header == "MEDIEVAL_KEEP_SAVE_V15" || isV16);
@@ -536,11 +564,11 @@ bool LoadGame(GameState &gs, const std::string &path) {
                 if (!(in >> bt >> b.farmState >> b.farmProgress >> b.level >> b.assignedFamilyId
                          >> b.workProgress >> b.craftQueueIron >> b.craftQueueRunic >> ac)) return false;
             }
-            b.type = (BuildingType)std::max(0, std::min((int)MEMORIAL, bt));
+            b.type = (BuildingType)std::max(0, std::min((int)INFIRMARY, bt));
             b.backyard = (BackyardType)std::max(0, std::min((int)BACKYARD_HEARTH, by));
             b.level = std::max(1, std::min(3, b.level));
-            b.color = GetBuildingBaseColor(b.type);
-            b.height = GetBuildingHeight(b.type);
+            b.color = GetBuildingColorSafe(b.type);
+            b.height = GetBuildingHeightSafe(b.type);
             b.autoCraftIron = (ac != 0);
         }
     }
@@ -1083,6 +1111,83 @@ bool LoadGame(GameState &gs, const std::string &path) {
   } else {
       tmp.fogEnabled = true;
       UpdateFogOfWar(tmp);
+  }
+  if (isV19) {
+      int bSub = 0;
+      if (!(in >> tmp.immigrantProgress >> tmp.adventurerImmigrantProgress
+               >> tmp.settlerCharterDays >> bSub >> tmp.emigrationWarningDays
+               >> tmp.recentCitizenDeathDays >> tmp.totalBirths >> tmp.totalImmigrants
+               >> tmp.totalEmigrants >> tmp.totalMarriages)) return false;
+      tmp.immigrantProgress = fmaxf(0.0f, fminf(100.0f, SafeFloat(tmp.immigrantProgress, 0.0f)));
+      tmp.adventurerImmigrantProgress = fmaxf(0.0f, fminf(100.0f, SafeFloat(tmp.adventurerImmigrantProgress, 0.0f)));
+      tmp.settlerCharterDays = std::max(0, tmp.settlerCharterDays);
+      tmp.birthSubsidyEnabled = (bSub != 0);
+      tmp.emigrationWarningDays = std::max(0, tmp.emigrationWarningDays);
+      tmp.recentCitizenDeathDays = std::max(0, tmp.recentCitizenDeathDays);
+      tmp.totalBirths = std::max(0, tmp.totalBirths);
+      tmp.totalImmigrants = std::max(0, tmp.totalImmigrants);
+      tmp.totalEmigrants = std::max(0, tmp.totalEmigrants);
+      tmp.totalMarriages = std::max(0, tmp.totalMarriages);
+
+      size_t numFam19 = 0;
+      if (!(in >> numFam19)) return false;
+      for (size_t i = 0; i < numFam19; ++i) {
+          float bp = 0.0f;
+          int bc = 0;
+          if (!(in >> bp >> bc)) return false;
+          if (i < tmp.families.size()) {
+              tmp.families[i].birthProgress = fmaxf(0.0f, fminf(100.0f, SafeFloat(bp, 0.0f)));
+              tmp.families[i].birthsCount = std::max(0, bc);
+          }
+      }
+      size_t numNpc19 = 0;
+      if (!(in >> numNpc19)) return false;
+      for (size_t i = 0; i < numNpc19; ++i) {
+          float ad = 26.0f;
+          int asInt = (int)AGE_ADULT;
+          if (!(in >> ad >> asInt)) return false;
+          if (i < tmp.npcs.size()) {
+              tmp.npcs[i].ageDays = fmaxf(0.0f, SafeFloat(ad, 26.0f));
+              tmp.npcs[i].ageStage = (AgeStage)std::max(0, std::min((int)AGE_ELDER, asInt));
+          }
+      }
+  } else {
+      for (auto& n : tmp.npcs) {
+          n.ageDays = 26.0f;
+          n.ageStage = AGE_ADULT;
+      }
+  }
+  if (isV20) {
+      int festInt = 0;
+      if (!(in >> festInt >> tmp.festivalDaysLeft >> tmp.festivalCooldownDays
+               >> tmp.totalFestivalsHeld >> tmp.totalPatientsCured >> tmp.sanitationDays)) return false;
+      tmp.activeFestival = (FestivalType)std::max(0, std::min((int)FESTIVAL_WINTER_SOLSTICE, festInt));
+      tmp.festivalDaysLeft = std::max(0, tmp.festivalDaysLeft);
+      tmp.festivalCooldownDays = std::max(0, tmp.festivalCooldownDays);
+      tmp.totalFestivalsHeld = std::max(0, tmp.totalFestivalsHeld);
+      tmp.totalPatientsCured = std::max(0, tmp.totalPatientsCured);
+      tmp.sanitationDays = std::max(0, tmp.sanitationDays);
+
+      size_t numNpc20 = 0;
+      if (!(in >> numNpc20)) return false;
+      for (size_t i = 0; i < numNpc20; ++i) {
+          int ptInt = 0, ilInt = 0, ilD = 0;
+          float strV = 10.0f;
+          if (!(in >> ptInt >> strV >> ilInt >> ilD)) return false;
+          if (i < tmp.npcs.size()) {
+              tmp.npcs[i].personalTrait = (PersonalTrait)std::max(0, std::min((int)PTRAIT_COUNT - 1, ptInt));
+              tmp.npcs[i].stress = fmaxf(0.0f, fminf(100.0f, SafeFloat(strV, 10.0f)));
+              tmp.npcs[i].illness = (IllnessType)std::max(0, std::min((int)ILLNESS_WOUND_INFECT, ilInt));
+              tmp.npcs[i].illnessDays = std::max(0, ilD);
+          }
+      }
+  } else {
+      for (auto& n : tmp.npcs) {
+          EnsureNpcPersonalTrait(n);
+          n.stress = 10.0f;
+          n.illness = ILLNESS_NONE;
+          n.illnessDays = 0;
+      }
   }
   if (tmp.econHistory.size() > 30) {
       tmp.econHistory.erase(tmp.econHistory.begin(),

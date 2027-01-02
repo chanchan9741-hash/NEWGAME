@@ -154,14 +154,14 @@ static void HandleBuildModeInput(GameState& gs, UIState& ui, int gridX, int grid
                                   "LIMIT: You can only build one Town Hall!"),
                                COLOR_HEALTH, 2.5f);
                 } else {
-                    int cost = GetBuildingCost(ui.selectedType);
+                    int cost = GetBuildingCostSafe(ui.selectedType);
                     if (gs.gold >= cost) {
                         gs.gold -= cost;
                         Building nb;
                         nb.type = ui.selectedType;
-                        nb.color = GetBuildingBaseColor(ui.selectedType);
+                        nb.color = GetBuildingColorSafe(ui.selectedType);
                         nb.spawnTime = time;
-                        nb.height = GetBuildingHeight(ui.selectedType);
+                        nb.height = GetBuildingHeightSafe(ui.selectedType);
                         nb.level = 1;
                         nb.autoCraftIron = true;
                         if (nb.type == WARD_PYLON && gs.townDarkCore >= 1) {
@@ -198,7 +198,7 @@ static void HandleBuildModeInput(GameState& gs, UIState& ui, int gridX, int grid
                     gs.townFirewood += 15;
                 } else if (!wasRuined) {
                     // P0-10 Fix: Ruined structures grant 0g refund (blocks Day-1 Ruins demolish exploit!)
-                    int refund = GetBuildingCost(delType) / 2;
+                    int refund = GetBuildingCostSafe(delType) / 2;
                     gs.gold += refund;
                     if (refund > 0) {
                         gs.floatTexts.push_back(FloatingText{
@@ -401,7 +401,7 @@ int main(int argc, char** argv) {
                 for (int hy = 0; hy < GRID_SIZE; ++hy) {
                     for (int hx = 0; hx < GRID_SIZE; ++hx) {
                         if (gs.grid[hy][hx].type != NONE) {
-                            gs.grid[hy][hx].height = GetBuildingHeight(gs.grid[hy][hx].type);
+                            gs.grid[hy][hx].height = GetBuildingHeightSafe(gs.grid[hy][hx].type);
                         }
                     }
                 }
@@ -546,6 +546,10 @@ int main(int argc, char** argv) {
             }
             if (IsKeyPressed(KEY_K)) {
                 ui.activePanel = (ui.activePanel == PANEL_CAMPAIGN) ? PANEL_NONE : PANEL_CAMPAIGN;
+                ui.showBuildMenu = false;
+            }
+            if (IsKeyPressed(KEY_P)) {
+                ui.activePanel = (ui.activePanel == PANEL_POPULATION) ? PANEL_NONE : PANEL_POPULATION;
                 ui.showBuildMenu = false;
             }
             if (IsKeyPressed(KEY_H)) {

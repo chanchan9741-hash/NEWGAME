@@ -185,6 +185,114 @@ int GetFogExploredPct(const GameState& gs);
 bool IsTileVisible(const GameState& gs, int x, int y);
 bool IsTileExplored(const GameState& gs, int x, int y);
 
+// M6-1: Transparent Immigration, Emigration, Marriage, Natural Birth & Compressed Lifecycle
+struct AttractionBreakdown {
+    int baseScore = 50;
+    int housingBonus = 0;
+    int supplyBonus = 0;
+    int taxEffect = 0;
+    int wageEffect = 0;
+    int infraBonus = 0;
+    int prosperityBonus = 0;
+    int charterBonus = 0;
+    int unrestPenalty = 0;
+    int hazardPenalty = 0;
+    int tragedyPenalty = 0;
+    int total = 50;
+    int freeBeds = 0;
+    float avgCivMood = 75.0f;
+    float dailyProgressRate = 0.0f; // % per day (0 when blocked)
+    std::string blockerReason;
+};
+
+struct AdventurerArrivalInfo {
+    int currentCount = 0;
+    int capacity = 0;
+    float progress = 0.0f;     // 0..100
+    float dailyRate = 0.0f;    // % per day
+    bool canProgress = false;
+    std::string statusReason;
+};
+
+struct FamilyBirthStatus {
+    int familyId = 0;
+    std::string surname;
+    int homeX = -1;
+    int homeY = -1;
+    int children = 0;
+    int youths = 0;
+    int adults = 0;
+    int elders = 0;
+    int totalMembers = 0;
+    int freeBedsInHome = 0;
+    float avgMood = 0.0f;
+    float treasuryGold = 0.0f;
+    float birthProgress = 0.0f; // 0..100
+    bool condHasBed = false;
+    bool condHasCouple = false;
+    bool condSurvivalOk = false;
+    bool condMoodWealthOk = false;
+    bool canProgress = false;
+    float dailyRate = 0.0f;
+    std::string missingReason;
+};
+
+int GetTerritoryMaxNpcs(const GameState& gs);
+int GetCivilianCount(const GameState& gs);
+int GetAdventurerCount(const GameState& gs);
+int GetInnCapacity(const GameState& gs);
+
+AgeStage ComputeAgeStage(float ageDays);
+const char* GetAgeStageName(AgeStage stage);
+const char* GetAgeStageShortTag(AgeStage stage);
+float GetNpcAgeWorkMult(const NPC& npc, bool isCraft);
+float GetNpcAgeFoodMult(const NPC& npc);
+bool CanNpcConscript(const NPC& npc);
+
+AttractionBreakdown ComputeSettlementAttraction(const GameState& gs);
+AdventurerArrivalInfo ComputeAdventurerArrivalInfo(const GameState& gs);
+FamilyBirthStatus EvaluateFamilyBirthStatus(const GameState& gs, int familyId);
+
+bool ActivateSettlerCharter(GameState& gs);
+void ToggleBirthSubsidy(GameState& gs);
+bool SpawnImmigrantArrival(GameState& gs);
+bool SpawnAdventurerArrival(GameState& gs);
+void ProcessDailyPopulationAndLifecycle(GameState& gs);
+
+// M6-2: Extensible Building Metadata (preserves utils.cpp untouched) + 12 Traits, Stress, Disease/Infirmary & 4 Festivals
+Color GetBuildingColorSafe(BuildingType bt);
+float GetBuildingHeightSafe(BuildingType bt);
+const char* GetBuildingNameSafe(BuildingType bt);
+int GetBuildingCostSafe(BuildingType bt);
+
+PersonalTrait RollPersonalTrait(int seedHint = 0);
+void EnsureNpcPersonalTrait(NPC& npc, PersonalTrait parentHint = PTRAIT_NONE);
+const char* GetPersonalTraitName(PersonalTrait t);
+const char* GetPersonalTraitDesc(PersonalTrait t);
+bool IsPersonalTraitPositive(PersonalTrait t);
+float GetTraitWorkSpeedMult(PersonalTrait t, bool isCraft);
+float GetTraitFoodDrainMult(PersonalTrait t);
+float GetTraitStressGainMult(PersonalTrait t);
+float GetTraitIllnessRiskMult(PersonalTrait t);
+float GetTraitMoodOffset(PersonalTrait t);
+float GetTraitCombatAtkMult(PersonalTrait t);
+float GetTraitMoraleDrainMult(PersonalTrait t);
+
+const char* GetIllnessName(IllnessType il);
+const char* GetIllnessEffectDesc(IllnessType il);
+bool HasActiveInfirmary(const GameState& gs);
+int CountSickCitizens(const GameState& gs);
+int CountInfirmaryPatients(const GameState& gs, int ix, int iy);
+bool CureNpcIllness(GameState& gs, NPC& npc, bool atInfirmary = true);
+bool TriggerEmergencySanitation(GameState& gs);
+
+FestivalType GetCurrentSeasonFestival(Season s);
+const char* GetFestivalName(FestivalType f);
+const char* GetFestivalDesc(FestivalType f);
+bool CanHostSeasonalFestival(const GameState& gs, std::string* outReason = nullptr);
+bool HostSeasonalFestival(GameState& gs);
+void ProcessDailyHealthStressAndFestivals(GameState& gs);
+
 // Map Initialization
 void InitFrontierMap(GameState& gs, int sector = 1, LordOrigin origin = LORD_KNIGHT,
                      bool ruinsOnboarding = false, const CustomRuleset* customRules = nullptr);

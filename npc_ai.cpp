@@ -32,6 +32,8 @@ static void ClearActions(NPC& npc) {
     npc.headingToTavern = false;
     npc.headingToLodging = false;
     npc.headingToBlacksmith = false;
+    npc.headingToInfirmary = false;
+    npc.infirmaryTreatTimer = 0.0f;
 }
 
 static void MoveAlongPath(GameState& gs, NPC& npc, float dt, float timeScale, float speedMult = 1.0f) {
@@ -148,6 +150,7 @@ static void SettleInnLodging(GameState& gs, NPC& npc, int tx, int ty) {
         gs.floatTexts.push_back(FloatingText{ TR("취침 중", "Home Sleeping"), GetIsometricPos(npc.gridPos.x, npc.gridPos.y), 1.8f, COLOR_SLEEP });
     }
     ClearActions(npc);
+    npc.isArrivingImmigrant = false;
     npc.isSleeping = true;
     npc.isIdle = false;
     npc.walkTimer = 0.0f;
@@ -363,9 +366,14 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
         } else {
             npc.sleep = fmaxf(0.0f, npc.sleep - dt * 0.39f * timeScale);
             float dietHungerMult = (npc.lastFoodType == 2) ? 0.85f : 1.0f;
-            npc.hunger -= dt * sc.hungerDrainRate * hungerModifier * dietHungerMult * timeScale;
+            float ageFoodMult = GetNpcAgeFoodMult(npc);
+            float traitFoodMult = GetTraitFoodDrainMult(npc.personalTrait);
+            npc.hunger -= dt * sc.hungerDrainRate * hungerModifier * dietHungerMult * ageFoodMult * traitFoodMult * timeScale;
             bool underThermalWard = IsTileUnderWard(gs, npc.gridPos.x, npc.gridPos.y, WARD_THERMAL);
-            float npcWarmthDrain = warmthDrain * (hearthWarmth ? 0.60f : 1.0f) *
+            float elderChillMult = (!npc.isAdventurer && !npc.isLord && npc.ageStage == AGE_ELDER) ? 1.20f : 1.0f;
+            float traitChillMult = (npc.personalTrait == PTRAIT_FRUGAL) ? 0.85f : (npc.personalTrait == PTRAIT_GLUTTON ? 0.90f : 1.0f);
+            float festChillMult = (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_WINTER_SOLSTICE) ? 0.60f : 1.0f;
+            float npcWarmthDrain = warmthDrain * elderChillMult * traitChillMult * festChillMult * (hearthWarmth ? 0.60f : 1.0f) *
                                    (underThermalWard ? cfg.combat.ward.thermalWarmthMult : 1.0f);
             npc.warmth -= dt * npcWarmthDrain * timeScale;
             if (underThermalWard) npc.hasFrostbite = false;
@@ -483,7 +491,8 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
             npc.warmth = 0.0f;
             npc.health -= dt * 0.8f * timeScale;
         }
-        if (npc.warmth < sc.frostbiteWarmthThreshold && !IsTileUnderWard(gs, npc.gridPos.x, npc.gridPos.y, WARD_THERMAL)) {
+        float fbThresh = (npc.personalTrait == PTRAIT_STURDY) ? (sc.frostbiteWarmthThreshold * 0.65f) : sc.frostbiteWarmthThreshold;
+        if (npc.warmth < fbThresh && !IsTileUnderWard(gs, npc.gridPos.x, npc.gridPos.y, WARD_THERMAL)) {
             npc.hasFrostbite = true;
         } else if (npc.warmth >= 65.0f) {
             npc.hasFrostbite = false;
@@ -509,6 +518,9 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
             gs.fallenHeroes.push_back(rec);
             if (gs.fallenHeroes.size() > 30) gs.fallenHeroes.erase(gs.fallenHeroes.begin());
             gs.fallenHeroesCount++;
+            if (!npc.isAdventurer && !npc.isLord) {
+                gs.recentCitizenDeathDays = 5; // Transparent -20 Attraction tragedy penalty
+            }
 
             // Bereavement grief & Vengeful combat surge for family & close friends!
             float griefPenalty = HasActiveMemorial(gs) ? (gs.bereavementPension ? 8.0f : 12.0f) : 20.0f;
@@ -751,6 +763,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                             if (GridDist(npc.gridPos.x, npc.gridPos.y, ally.gridPos.x, ally.gridPos.y) <= 4.5f) {
                                 ally.health = fminf(GetAdventurerMaxHp(ally), ally.health + sanctHeal);
                                 ally.hasFrostbite = false;
+                                if (ally.illness == ILLNESS_WOUND_INFECT) { ally.illness = ILLNESS_NONE; ally.illnessDays = 0; }
                                 TriggerNpcEmote(ally, 9, 1.9f);
                                 if (npc.archetype == ARCH_HIGH_PRIEST) {
                                     ally.morale = fminf(100.0f, ally.morale + 10.0f);
@@ -795,6 +808,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                             float healAmt = (npc.archetype == ARCH_HIGH_PRIEST) ? 25.0f : 18.0f;
                             ally.health = fminf(maxA, ally.health + healAmt);
                             ally.hasFrostbite = false;
+                            if (ally.illness == ILLNESS_WOUND_INFECT) { ally.illness = ILLNESS_NONE; ally.illnessDays = 0; }
                             TriggerNpcAttackAnim(npc, ally.gridPos, 2, 0.48f);
                             TriggerNpcEmote(ally, 9, 2.0f);
                             SpawnImpactSparks(gs, ally.gridPos, COLOR_SURPLUS, 7, 2);
@@ -966,6 +980,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                             if (gs.factionRep[FACTION_CLERGY] >= 75) {
                                 dmg *= 1.15f;
                             }
+                            dmg *= GetTraitCombatAtkMult(npc.personalTrait);
 
                             Vector2 hw = GetIsometricPos(enemy.gridPos.x, enemy.gridPos.y);
                             Color clsCol = GetAdventurerClassColor(npc.advClass);
@@ -1422,7 +1437,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                     npc.runawayTimer = 0.0f;
                     gs.floatTexts.push_back(FloatingText{ TR("도망!", "RUNAWAY!"), GetIsometricPos(npc.gridPos.x, npc.gridPos.y), 1.2f, COLOR_HEALTH });
                 }
-                MoveAlongPath(gs, npc, dt, timeScale, 1.6f);
+                MoveAlongPath(gs, npc, dt, timeScale, (npc.personalTrait == PTRAIT_TIMID) ? 1.84f : 1.6f);
                 continue;
             } else {
                 npc.isRunningAway = false;
@@ -1628,6 +1643,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                         npc.sleep = fminf(100.0f, npc.sleep + 25.0f);
                         npc.warmth = fminf(100.0f, npc.warmth + 20.0f);
                         npc.mood = fminf(100.0f, npc.mood + 22.0f);
+                        npc.stress = fmaxf(0.0f, npc.stress - 28.0f);
                         npc.tavernDwellTimer = 4.5f;
                         TriggerNpcAttackAnim(npc, Vector2{ npc.gridPos.x + 1.0f, npc.gridPos.y + 1.0f }, 4, 0.72f);
                         TriggerNpcEmote(npc, 1, 4.2f);
@@ -1865,6 +1881,44 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                 continue;
             }
 
+            // M6-2: Infirmary Treatment Subroutine (cures illness, wounds & relieves stress)
+            if (npc.headingToInfirmary) {
+                if (npc.infirmaryTargetX < 0 || npc.infirmaryTargetX >= GRID_SIZE ||
+                    npc.infirmaryTargetY < 0 || npc.infirmaryTargetY >= GRID_SIZE ||
+                    gs.grid[npc.infirmaryTargetY][npc.infirmaryTargetX].type != INFIRMARY ||
+                    gs.grid[npc.infirmaryTargetY][npc.infirmaryTargetX].isRuined) {
+                    npc.headingToInfirmary = false;
+                    npc.infirmaryTreatTimer = 0.0f;
+                    npc.path.clear();
+                    npc.isIdle = true;
+                } else if (npc.targetNodeIndex < (int)npc.path.size()) {
+                    MoveAlongPath(gs, npc, dt, timeScale);
+                } else {
+                    float treatSpd = (npc.personalTrait == PTRAIT_BOOKWORM) ? 1.25f : 1.0f;
+                    npc.infirmaryTreatTimer += dt * timeScale * treatSpd;
+                    npc.health = fminf(GetAdventurerMaxHp(npc), npc.health + 12.0f * dt * timeScale);
+                    if (npc.infirmaryTreatTimer >= 3.2f) {
+                        int healFee = HasEdict(gs, EDICT_POOR_RELIEF) ? 0 : sc.infirmaryHealFee;
+                        if (healFee > 0) {
+                            int cash = std::min(healFee, std::max(0, (int)floorf(GetNpcAvailableGold(gs, npc))));
+                            if (cash > 0) {
+                                AddNpcGold(gs, npc, -(float)cash);
+                                DistributeServiceDividend(gs, cash, 25);
+                            }
+                        }
+                        if (gs.townPlant >= 1) gs.townPlant -= 1; // Herbal poultice
+                        CureNpcIllness(gs, npc, true);
+                        npc.headingToInfirmary = false;
+                        npc.infirmaryTreatTimer = 0.0f;
+                        npc.path.clear();
+                        npc.isIdle = true;
+                        npc.idleTimer = 1.5f;
+                        npc.walkTimer = 0.0f;
+                    }
+                }
+                continue;
+            }
+
             // Idle decision tree
             if (npc.isIdle) {
                 if (isSleepHour) {
@@ -1873,6 +1927,30 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                 }
                 npc.idleTimer -= dt * timeScale;
                 if (npc.idleTimer <= 0.0f) {
+
+                    // M6-2 Priority 0: Seek Infirmary if sick or badly injured (<65% HP)
+                    if (!npc.isMilitia && !npc.isLord &&
+                        (npc.illness != ILLNESS_NONE || npc.health < GetAdventurerMaxHp(npc) * 0.65f)) {
+                        int ix = -1, iy = -1;
+                        float bestId = 9999.0f;
+                        for (int y = 0; y < GRID_SIZE; ++y) {
+                            for (int x = 0; x < GRID_SIZE; ++x) {
+                                if (!gs.grid[y][x].isRuined && gs.grid[y][x].type == INFIRMARY &&
+                                    CountInfirmaryPatients(gs, x, y) < 4) {
+                                    float d = GridDist(npc.gridPos.x, npc.gridPos.y, (float)x, (float)y);
+                                    if (d < bestId) { bestId = d; ix = x; iy = y; }
+                                }
+                            }
+                        }
+                        if (ix != -1 && StartPathTo(npc, ix, iy, gs.grid)) {
+                            npc.headingToInfirmary = true;
+                            npc.infirmaryTargetX = ix;
+                            npc.infirmaryTargetY = iy;
+                            npc.infirmaryTreatTimer = 0.0f;
+                            npc.isIdle = false;
+                            continue;
+                        }
+                    }
 
                     // 0-1. Adventurer AI
                     if (npc.isAdventurer) {
@@ -1953,6 +2031,22 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                             if (StartPathTo(npc, bx, by, gs.grid)) { npc.isGuarding = true; npc.guardTargetX = bx; npc.guardTargetY = by; npc.isIdle = false; continue; }
                         }
                         npc.idleTimer = 3.0f; continue;
+                    }
+
+                    // 0.5. M6-1 Child AI: Children (0..8d) do not work, trade, or forage; they play near Home or Town Square!
+                    if (!npc.isAdventurer && !npc.isGuard && !npc.isLord && npc.ageStage == AGE_CHILD) {
+                        int tx = (npc.homeX >= 0 && GetRandomValue(0, 1) == 0) ? npc.homeX : 20;
+                        int ty = (npc.homeY >= 0 && tx == npc.homeX) ? npc.homeY : 20;
+                        if (tx == 20 && ty == 20) {
+                            tx = ClampGridCoord(20 + GetRandomValue(-1, 1));
+                            ty = ClampGridCoord(20 + GetRandomValue(-1, 1));
+                        }
+                        if (StartPathTo(npc, tx, ty, gs.grid)) {
+                            npc.isIdle = false;
+                        } else {
+                            npc.idleTimer = (float)GetRandomValue(20, 40) / 10.f;
+                        }
+                        goto next_npc;
                     }
 
                     // 1. Pick nearby drops (civilians stay within safe territory)
@@ -2157,11 +2251,38 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                     }
                     float dietMult = (npc.balancedDietTimer > 0.0f) ? 1.10f : 1.0f;
                     float unrestMult = (gs.settlementUnrest >= 40.0f) ? 0.80f : 1.0f;
-                    float masteryMult = 1.0f + fminf(0.20f, npc.familyWorkDone * 0.02f);
+                    float masteryMult = 1.0f + fminf(0.25f, npc.familyWorkDone * 0.02f);
+                    float ageWorkMult = GetNpcAgeWorkMult(npc, npc.workplaceType == 3);
+                    float pTraitWorkMult = GetTraitWorkSpeedMult(npc.personalTrait, npc.workplaceType == 3);
+                    float stressWorkMult = (npc.stress >= 70.0f) ? 0.80f : 1.0f;
+                    float illnessWorkMult = (npc.illness == ILLNESS_FEVER) ? 0.65f
+                                          : (npc.illness == ILLNESS_WOUND_INFECT ? 0.70f
+                                                                                 : (npc.illness == ILLNESS_COLD ? 0.75f : 1.0f));
                     float frostMult = npc.hasFrostbite ? sc.frostbiteSpeedMult : 1.0f;
                     float edictWorkMult = HasEdict(gs, EDICT_WAR_CONSCRIPTION) ? 0.85f : 1.0f;
                     float wageSpdMult = GetWageWorkSpeedMult(gs.wagePolicy);
-                    float workMult = famMult * traitMult * friendMult * dietMult * unrestMult * masteryMult * frostMult * edictWorkMult * wageSpdMult;
+                    float workMult = famMult * traitMult * friendMult * dietMult * unrestMult * masteryMult * ageWorkMult *
+                                     pTraitWorkMult * stressWorkMult * illnessWorkMult * frostMult * edictWorkMult * wageSpdMult;
+
+                    auto computeMasteryGain = [&]() -> int {
+                        int gain = 1;
+                        if (npc.ageStage == AGE_YOUTH && wp.assignedFamilyId > 0 && wp.assignedFamilyId == npc.familyId) {
+                            gain += (GetRandomValue(0, 1) == 0 ? 1 : 0); // 1.5x parent workplace mastery
+                        }
+                        if (npc.personalTrait == PTRAIT_BOOKWORM || (npc.personalTrait == PTRAIT_FRAIL && npc.workplaceType == 3)) {
+                            gain += (GetRandomValue(0, 1) == 0 ? 1 : 0); // Scholarly / Frail craft mastery bonus
+                        }
+                        for (int mIdx = 0; mIdx < (int)gs.npcs.size(); ++mIdx) {
+                            if (mIdx == i) continue;
+                            const NPC& mentor = gs.npcs[mIdx];
+                            if (!mentor.isAdventurer && !mentor.isLord && mentor.ageStage == AGE_ELDER && mentor.isWorking &&
+                                GridDist(npc.gridPos.x, npc.gridPos.y, mentor.gridPos.x, mentor.gridPos.y) <= 4.0f) {
+                                gain = std::max(gain, 2); // Elder 2x mentor mastery transfer
+                                break;
+                            }
+                        }
+                        return gain;
+                    };
 
                     if (npc.workplaceType == 1) { // Farmland
                         float sow = (wp.farmState == 0 && gs.researchSowing) ? 1.5f : 1.0f;
@@ -2170,7 +2291,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                             float wage = (wp.farmState == 0) ? ec.farmSowWage : ec.farmHarvestWage;
                             if (wp.farmState == 0) { wp.farmState = 1; wp.farmProgress = 0.f; }
                             else { wp.farmState = 0; wp.farmProgress = 0.f; gs.townPlant += sc.farmHarvestPlant; gs.dailyFarmlandRevenue += sc.farmHarvestRevenue; }
-                            npc.familyWorkDone++;
+                            npc.familyWorkDone += computeMasteryGain();
                             PayCitizenWage(gs, npc, wage);
                             npc.isWorking = false; npc.workplaceType = 0; npc.path.clear(); npc.isIdle = true; npc.idleTimer = 1.f; npc.walkTimer = 0.f;
                         }
@@ -2179,7 +2300,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                         if (wp.workProgress >= 50.0f) {
                             wp.workProgress = 0.0f;
                             gs.townFirewood += sc.woodcutterYield;
-                            npc.familyWorkDone++;
+                            npc.familyWorkDone += computeMasteryGain();
                             std::string wMsg = std::string(TR("땔감 +", "+")) + std::to_string(sc.woodcutterYield) + TR(" 생산", " Firewood");
                             gs.floatTexts.push_back(FloatingText{ wMsg, GetIsometricPos((float)npc.workTargetX, (float)npc.workTargetY), 2.0f, COLOR_FIREWOOD });
                             PayCitizenWage(gs, npc, ec.woodcutterWage);
@@ -2246,7 +2367,7 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                                     gs.floatTexts.push_back(FloatingText{ TR("철제 갑옷 제작!", "Forged Iron Armor!"), bp, 2.5f, COLOR_WARMTH });
                                     PayCitizenWage(gs, npc, ec.ironArmorWage);
                                 }
-                                npc.familyWorkDone++;
+                                npc.familyWorkDone += computeMasteryGain();
                                 npc.isWorking = false; npc.workplaceType = 0; npc.path.clear(); npc.isIdle = true; npc.idleTimer = 1.f; npc.walkTimer = 0.f;
                             }
                         }
@@ -2254,8 +2375,16 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
                 }
             } else {
                 if (npc.targetNodeIndex < (int)npc.path.size()) {
-                    MoveAlongPath(gs, npc, dt, timeScale);
+                    MoveAlongPath(gs, npc, dt, timeScale, npc.isArrivingImmigrant ? 1.25f : 1.0f);
+                    if (npc.isArrivingImmigrant && GridDist(npc.gridPos.x, npc.gridPos.y, 20.0f, 20.0f) <= 7.0f) {
+                        npc.isArrivingImmigrant = false;
+                        gs.floatTexts.push_back(FloatingText{
+                            npc.isAdventurer ? TR("여관 합류 완료", "Hero Settled") : TR("영지 정착 완료", "Settler Arrived"),
+                            GetIsometricPos(npc.gridPos.x, npc.gridPos.y), 2.0f, COLOR_SURPLUS
+                        });
+                    }
                 } else {
+                    if (npc.isArrivingImmigrant) npc.isArrivingImmigrant = false;
                     npc.path.clear(); npc.isIdle = true;
                     int cx = (int)floor(npc.gridPos.x + 0.5f), cy = (int)floor(npc.gridPos.y + 0.5f);
                     cx = std::max(0, std::min(GRID_SIZE - 1, cx));
@@ -2283,11 +2412,32 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
             if (gs.factionRep[FACTION_CLERGY] < 30) targetMood -= 10.f; // Clergy Interdict!
         }
         if (npc.balancedDietTimer > 0.0f) targetMood += 8.f;
+        targetMood += GetTraitMoodOffset(npc.personalTrait);
+        if (npc.stress >= 70.0f) targetMood -= 12.0f;
+        if (npc.illness != ILLNESS_NONE) targetMood -= 15.0f;
+        if (!npc.isAdventurer && !npc.isLord && npc.familyId > 0 && npc.ageStage != AGE_CHILD) {
+            for (const auto& kin : gs.npcs) {
+                if (!kin.isAdventurer && !kin.isLord && kin.familyId == npc.familyId &&
+                    kin.ageStage == AGE_CHILD &&
+                    GridDist(npc.gridPos.x, npc.gridPos.y, kin.gridPos.x, kin.gridPos.y) <= 5.0f) {
+                    targetMood += 5.0f; // M6-1 Child family mood aura (+5)
+                    break;
+                }
+            }
+        }
+        for (int sIdx = 0; sIdx < (int)gs.npcs.size(); ++sIdx) {
+            if (sIdx == i) continue;
+            if (gs.npcs[sIdx].personalTrait == PTRAIT_SOCIABLE && !gs.npcs[sIdx].isSleeping &&
+                GridDist(npc.gridPos.x, npc.gridPos.y, gs.npcs[sIdx].gridPos.x, gs.npcs[sIdx].gridPos.y) <= 4.0f) {
+                targetMood += 4.0f; // M6-2 Sociable nearby mood aura (+4)
+                break;
+            }
+        }
         targetMood = fmaxf(0.f, fminf(100.f, targetMood));
         npc.mood += (targetMood - npc.mood) * fminf(1.0f, dt * timeScale * 0.04f);
         npc.mood = fmaxf(0.f, fminf(100.f, npc.mood));
 
-        // Preserve class base speed (fix silent overwrite) + Weather/Miasma/Road modifiers
+        // Preserve class base speed (fix silent overwrite) + Weather/Miasma/Road/Illness modifiers
         float baseSpd = 1.40f;
         if (npc.isAdventurer) {
             baseSpd = (npc.advClass == ADV_ARCHER) ? 1.78f
@@ -2304,6 +2454,9 @@ void UpdateNPCs(GameState& gs, float dt, float timeScale, bool isSleepHour, int&
             !(npc.isAdventurer && npc.advClass == ADV_CLERIC) &&
             !IsTileUnderWard(gs, npc.gridPos.x, npc.gridPos.y, WARD_SANCTIFIED)) {
             weatherSpdMult *= 0.85f; // Marsh Spore Miasma slow!
+        }
+        if (npc.illness == ILLNESS_COLD || npc.illness == ILLNESS_FEVER) {
+            weatherSpdMult *= 0.85f;
         }
         npc.moveSpeed = baseSpd * (0.4f + 0.6f * (npc.mood / 100.f)) *
                         (npc.hasFrostbite ? sc.frostbiteSpeedMult : 1.0f) * weatherSpdMult;

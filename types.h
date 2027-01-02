@@ -22,7 +22,8 @@ enum BuildingType {
     FENCE,       // Town perimeter wall -- impassable to monsters
     WOODCUTTER,  // Firewood logging camp
     WARD_PYLON,  // M4-3: Arcane Ward Pylon (Thermal / Snare / Sanctified)
-    MEMORIAL     // M4-3: Fallen Heroes Memorial Monument
+    MEMORIAL,    // M4-3: Fallen Heroes Memorial Monument
+    INFIRMARY    // M6-2: Village Infirmary (Disease Treatment & Quarantine)
 };
 
 enum WardMode {
@@ -115,6 +116,49 @@ struct Building {
     int wtPriority = 0;             // 0=Nearest, 1=Raider/Boss, 2=Low HP
 };
 
+// M6-1: Compressed Gameplay-Paced Age Stages (externalized in data/simulation.json)
+enum AgeStage {
+    AGE_CHILD = 0, // 0..8d: non-working, 0.5x food, non-conscriptable, +5 family mood aura
+    AGE_YOUTH,     // 8..20d: 0.85x labor, 1.5x parent workplace mastery, tavern adventurer aspirant
+    AGE_ADULT,     // 20..80d: 1.0x..1.25x labor, levy/guard/marriage/birth
+    AGE_ELDER      // 80d+: 0.7x manual / 1.2x craft, 2x mentor mastery, 110d+ peaceful retirement
+};
+
+// M6-2: 12 Personal Citizen Traits (T-10)
+enum PersonalTrait {
+    PTRAIT_NONE = 0,
+    PTRAIT_DILIGENT,     // +15% work speed, +10% stress gain
+    PTRAIT_LAZY,         // -15% work speed, +25% stress recovery
+    PTRAIT_FRUGAL,       // -15% food/warmth drain, +4 target mood
+    PTRAIT_GLUTTON,      // +25% food drain, +15 max HP, -10% chill
+    PTRAIT_STURDY,       // -50% illness/frostbite chance, +15 max HP
+    PTRAIT_FRAIL,        // +40% illness chance, +25% craft mastery
+    PTRAIT_OPTIMIST,     // +12 target mood, -25% stress gain
+    PTRAIT_MELANCHOLIC,  // -8 target mood, +25% stress gain, 2x festival relief
+    PTRAIT_BRAVE,        // -30% morale drain, +15% combat ATK
+    PTRAIT_TIMID,        // +15% flee speed, +30% morale drain
+    PTRAIT_SOCIABLE,     // +4 nearby mood aura, faster marriage
+    PTRAIT_BOOKWORM,     // 1.5x mastery gain, +20% blacksmith/infirmary work
+    PTRAIT_COUNT
+};
+
+// M6-2: Disease & Contagion Types (T-20)
+enum IllnessType {
+    ILLNESS_NONE = 0,
+    ILLNESS_COLD,         // Winter Chill: -25% work, -15% move, mild contagion
+    ILLNESS_FEVER,        // Marsh/Stress Fever: -35% work, -3 HP/d, higher contagion
+    ILLNESS_WOUND_INFECT  // Post-combat Wound Infection: -30% work, -5 HP/d, non-contagious
+};
+
+// M6-2: 4 Seasonal Village Festivals (T-21)
+enum FestivalType {
+    FESTIVAL_NONE = 0,
+    FESTIVAL_SPRING_SOWING,   // +40% crops, +35% birth speed
+    FESTIVAL_SUMMER_TOURNEY,  // 2x hero arrival, +20 renown, +40% XP
+    FESTIVAL_AUTUMN_HARVEST,  // +25% tax/trade, +20 attraction, -15 unrest
+    FESTIVAL_WINTER_SOLSTICE  // -40% warmth drain, clears cold/frostbite, +20 morale
+};
+
 // M4: Shared Family Treasury (citizens pool wages/expenses at family level; adventurers keep personal wallets)
 struct FamilyAccount {
     int familyId = 0;
@@ -124,6 +168,9 @@ struct FamilyAccount {
     bool autoUpgradeAllowed = true;
     int autonomousUpgradesDone = 0;
     FamilyTrait trait = TRAIT_NONE;
+    // M6-1: Transparent natural reproduction state
+    float birthProgress = 0.0f; // 0..100%
+    int birthsCount = 0;
 };
 
 struct SocialRelation {
@@ -399,6 +446,18 @@ struct NPC {
     int familyId = 0;
     int homeX = -1;
     int homeY = -1;
+    float ageDays = 24.0f;        // M6-1: Compressed age in game days
+    AgeStage ageStage = AGE_ADULT;// M6-1: Child / Youth / Adult / Elder
+    bool isArrivingImmigrant = false; // Ephemeral: walking in from South/East Gate road
+    // M6-2: Personal Trait, Stress & Illness State (Save V20)
+    PersonalTrait personalTrait = PTRAIT_NONE;
+    float stress = 10.0f;         // 0..100 (>=70 overworked -20%, >=92 burnout risk)
+    IllnessType illness = ILLNESS_NONE;
+    int illnessDays = 0;          // Days sick so far (auto-recovers or cured at Infirmary)
+    bool headingToInfirmary = false;
+    int infirmaryTargetX = -1;
+    int infirmaryTargetY = -1;
+    float infirmaryTreatTimer = 0.0f;
     std::vector<SocialRelation> relations;
     float socialTimer = 5.0f;
 
@@ -841,6 +900,26 @@ struct GameState {
     // M5-4: 3-Stage Frontier Fog of War (T-30: 0=Unexplored, 1=Explored Shroud, 2=Visible)
     uint8_t fogGrid[GRID_SIZE][GRID_SIZE]{};
     bool fogEnabled = true;
+
+    // M6-1: Transparent Immigration, Emigration & Family Reproduction (Save V19)
+    float immigrantProgress = 0.0f;           // 0..100%
+    float adventurerImmigrantProgress = 0.0f; // 0..100%
+    int settlerCharterDays = 0;               // >0 => +30 attraction & 2x immigration speed
+    bool birthSubsidyEnabled = false;         // 30g per birth to family & +30% birth speed
+    int emigrationWarningDays = 0;            // 2 = urgent warning, 3 = departure
+    int recentCitizenDeathDays = 0;           // >0 => -20 attraction tragedy penalty
+    int totalBirths = 0;
+    int totalImmigrants = 0;
+    int totalEmigrants = 0;
+    int totalMarriages = 0;
+
+    // M6-2: Seasonal Festivals, Village Sanitation & Infirmary Stats (Save V20)
+    FestivalType activeFestival = FESTIVAL_NONE;
+    int festivalDaysLeft = 0;
+    int festivalCooldownDays = 0;
+    int totalFestivalsHeld = 0;
+    int totalPatientsCured = 0;
+    int sanitationDays = 0;       // >0 => emergency hygiene quarantine (-80% contagion)
 
     // Stable ID counters
     int nextNpcId = 1;

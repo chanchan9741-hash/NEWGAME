@@ -131,6 +131,77 @@ def export_headgear_glbs():
     bpy.context.view_layer.update()
     export_selected_glb(os.path.join(MODELS_DIR, "gear", "helm_knight.glb"), meshes2)
 
+    # 3. Male Short Hair (neutral light tintable base -> runtime hair dye works for all villagers/lords!)
+    reset_scene()
+    m_hair = make_mat("ShortHairNeutral", "#e8e4e0", roughness=0.62)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=1.0, location=(-0.025, 0.0, 0.045))
+    cap = bpy.context.active_object
+    cap.name = "ShortHairCap"
+    cap.scale = (0.48, 0.47, 0.49)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    for v in cap.data.vertices:
+        if v.co.x > 0.04 and v.co.z < 0.14:
+            pull = min(1.0, (v.co.x - 0.04) / 0.25) * min(1.0, (0.14 - v.co.z) / 0.25)
+            v.co.x -= 0.25 * pull
+            v.co.y *= (1.0 - 0.14 * pull)
+    cap.data.update()
+    bpy.ops.object.shade_smooth()
+    cap.data.materials.append(m_hair)
+    sh_parts = [cap]
+    # Short spiky/swept front bangs + clean sideburns
+    for idx, pts in enumerate([
+        [(0.06, -0.04, 0.46, 0.11), (0.34, -0.06, 0.36, 0.11), (0.46, -0.04, 0.18, 0.055)],
+        [(0.04,  0.14, 0.44, 0.10), (0.30,  0.18, 0.33, 0.10), (0.44,  0.18, 0.17, 0.050)],
+        [(0.02, -0.22, 0.40, 0.10), (0.24, -0.28, 0.28, 0.09), (0.38, -0.26, 0.12, 0.045)],
+        [(-0.04, -0.36, 0.24, 0.09), (0.04, -0.45, 0.06, 0.075), (0.08, -0.42, -0.10, 0.035)],
+        [(-0.04,  0.36, 0.24, 0.09), (0.04,  0.45, 0.06, 0.075), (0.08,  0.42, -0.10, 0.035)],
+    ]):
+        o = build_hair_samples.add_curved_strand(f"ShortBang_{idx}", pts, m_hair, None, bevel_res=2)
+        sh_parts.append(o)
+    convert_emissives_to_principled()
+    for o in sh_parts:
+        o.location *= HEAD_RATIO
+        o.scale *= HEAD_RATIO
+    bpy.context.view_layer.update()
+    export_selected_glb(os.path.join(MODELS_DIR, "gear", "hair_short_m.glb"), sh_parts)
+
+    # 4. Forest Ranger Hood (pointed medieval cowl framing face, open front!)
+    reset_scene()
+    m_hood = make_mat("RangerHoodGreen", "#3e784c", roughness=0.84)
+    m_trim = make_mat("RangerHoodTrim",  "#c89e4a", roughness=0.65)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=1.0, location=(-0.05, 0.0, 0.05))
+    hcap = bpy.context.active_object
+    hcap.name = "HoodBody"
+    hcap.scale = (0.55, 0.52, 0.55)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    for v in hcap.data.vertices:
+        if v.co.x > 0.14 and v.co.z < 0.24:
+            pull = min(1.0, (v.co.x - 0.14) / 0.26) * min(1.0, (0.24 - v.co.z) / 0.34)
+            v.co.x -= 0.30 * pull
+            v.co.y *= (1.0 - 0.16 * pull)
+    hcap.data.update()
+    bpy.ops.object.shade_smooth()
+    hcap.data.materials.append(m_hood)
+    # Pointed medieval hood tail drooping gracefully behind crown (-X)!
+    tail = build_hair_samples.add_curved_strand(
+        "HoodTail",
+        [(-0.28, 0.0, 0.34, 0.22), (-0.58, 0.0, 0.26, 0.17), (-0.82, 0.0, 0.06, 0.09), (-0.90, 0.0, -0.06, 0.03)],
+        m_hood, None, bevel_res=3
+    )
+    # Gold/leather hood face-rim arch
+    rim_pts = []
+    for deg in (-110, -70, -35, 0, 35, 70, 110):
+        a = math.radians(deg)
+        rim_pts.append((0.36 - 0.18 * (1.0 - math.cos(a)), math.sin(a) * 0.49, 0.04 + math.cos(a) * 0.46, 0.042))
+    hrim = build_hair_samples.add_curved_strand("HoodRim", rim_pts, m_trim, None, bevel_res=2)
+    hood_parts = [hcap, tail, hrim]
+    convert_emissives_to_principled()
+    for o in hood_parts:
+        o.location *= HEAD_RATIO
+        o.scale *= HEAD_RATIO
+    bpy.context.view_layer.update()
+    export_selected_glb(os.path.join(MODELS_DIR, "gear", "helm_hood.glb"), hood_parts)
+
 
 def export_character_segment_glbs(prefix, is_male):
     """
@@ -286,6 +357,35 @@ def export_weapons_and_shield_glbs():
     ]
     convert_emissives_to_principled()
     export_selected_glb(os.path.join(MODELS_DIR, "gear", "shield_kite.glb"), parts)
+
+    # 5. Curved Wooden Longbow (for Archer adventurers!)
+    reset_scene()
+    m_bow  = make_mat("BowOak",    "#986032", roughness=0.72)
+    m_str  = make_mat("BowString", "#e6e2d8", roughness=0.80)
+    m_gold = make_mat("BowGrip",   "#dfb044", roughness=0.38)
+    arc = build_hair_samples.add_curved_strand(
+        "BowArc",
+        [(-0.14, 0.0, -0.44, 0.022), (0.04, 0.0, -0.22, 0.032), (0.09, 0.0, 0.0, 0.036),
+         (0.04, 0.0, 0.22, 0.032), (-0.14, 0.0, 0.44, 0.022)],
+        m_bow, None, bevel_res=2
+    )
+    bstr = _add_cyl("BowStringCyl", (-0.135, 0.0, 0.0), 0.011, 0.011, 0.86, m_str, verts=6)
+    bgrip = _add_cyl("BowGripCyl",  (0.09, 0.0, 0.0), 0.042, 0.042, 0.12, m_gold, verts=8)
+    convert_emissives_to_principled()
+    export_selected_glb(os.path.join(MODELS_DIR, "gear", "wep_longbow.glb"), [arc, bstr, bgrip])
+
+    # 6. Woodcutter / Worker Hand Axe (for Villagers/Artisans working!)
+    reset_scene()
+    m_wood  = make_mat("AxeWood",  "#8b5830", roughness=0.78)
+    m_steel = make_mat("AxeSteel", "#b8c2d0", roughness=0.32, metallic=0.68)
+    m_dark  = make_mat("AxeHead",  "#5a6270", roughness=0.45, metallic=0.60)
+    axe_parts = [
+        _add_cyl("AxeHandle", (0.0, 0.0, 0.14), 0.026, 0.024, 0.56, m_wood, verts=8),
+        _add_box("AxeSocket", (0.0, 0.0, 0.38), (0.075, 0.055, 0.085), m_dark, bevel=0.008),
+        _add_box("AxeBlade",  (0.09, 0.0, 0.38),(0.13, 0.026, 0.175), m_steel, rot_deg=(0, 8, 0), bevel=0.006),
+    ]
+    convert_emissives_to_principled()
+    export_selected_glb(os.path.join(MODELS_DIR, "gear", "tool_axe.glb"), axe_parts)
 
 
 def main():

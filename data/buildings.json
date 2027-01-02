@@ -13,6 +13,7 @@
   "woodcutter": { "cost": 150, "height": 38.0 },
   "wardPylon": { "cost": 350, "height": 62.0 },
   "memorial": { "cost": 180, "height": 48.0 },
+  "infirmary": { "cost": 260, "height": 44.0 },
   "houseUpgradeLv2Gold": 250,
   "houseUpgradeLv2Wood": 20,
   "houseUpgradeLv3Gold": 500,

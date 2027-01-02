@@ -2,10 +2,10 @@
 #include "config.h"
 #include "constants.h"
 #include "loc.h"
+#include "settlement_systems.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include "settlement_systems.h"
 #include <queue>
 
 Color GetShadedColor(Color col, float factor) {
@@ -185,21 +185,36 @@ const char *GetSeasonName(Season season) {
 }
 
 std::string GetDungeonDisplayName(const Dungeon &d) {
-  if (d.name == "Goblin Cave") return TR("고블린 동굴", "Goblin Cave");
-  if (d.name == "Blighted Crypt") return TR("오염된 지하묘지", "Blighted Crypt");
-  if (d.name == "Demon Outpost") return TR("마왕군 전초기지", "Demon Outpost");
-  if (d.name == "Ironjaw Cavern") return TR("철턱 동굴", "Ironjaw Cavern");
-  if (d.name == "Crag Barrow") return TR("암벽 고분", "Crag Barrow");
-  if (d.name == "Obsidian Keep") return TR("흑요석 요새", "Obsidian Keep");
-  if (d.name == "Mire Hive") return TR("진흙 군락", "Mire Hive");
-  if (d.name == "Sunken Tomb") return TR("가라앉은 무덤", "Sunken Tomb");
-  if (d.name == "Plague Citadel") return TR("역병 성채", "Plague Citadel");
-  if (d.name == "Frostfang Den") return TR("서리송곳니 굴", "Frostfang Den");
-  if (d.name == "Glacial Vault") return TR("빙하 납골당", "Glacial Vault");
-  if (d.name == "Icebound Spire") return TR("얼음 첨탑", "Icebound Spire");
-  if (d.name == "Cinder Pit") return TR("잿불 구덩이", "Cinder Pit");
-  if (d.name == "Ashen Reliquary") return TR("잿빛 성골당", "Ashen Reliquary");
-  if (d.name == "Abyssal Citadel") return TR("심연의 성채", "Abyssal Citadel");
+  if (d.name == "Goblin Cave")
+    return TR("고블린 동굴", "Goblin Cave");
+  if (d.name == "Blighted Crypt")
+    return TR("오염된 지하묘지", "Blighted Crypt");
+  if (d.name == "Demon Outpost")
+    return TR("마왕군 전초기지", "Demon Outpost");
+  if (d.name == "Ironjaw Cavern")
+    return TR("철턱 동굴", "Ironjaw Cavern");
+  if (d.name == "Crag Barrow")
+    return TR("암벽 고분", "Crag Barrow");
+  if (d.name == "Obsidian Keep")
+    return TR("흑요석 요새", "Obsidian Keep");
+  if (d.name == "Mire Hive")
+    return TR("진흙 군락", "Mire Hive");
+  if (d.name == "Sunken Tomb")
+    return TR("가라앉은 무덤", "Sunken Tomb");
+  if (d.name == "Plague Citadel")
+    return TR("역병 성채", "Plague Citadel");
+  if (d.name == "Frostfang Den")
+    return TR("서리송곳니 굴", "Frostfang Den");
+  if (d.name == "Glacial Vault")
+    return TR("빙하 납골당", "Glacial Vault");
+  if (d.name == "Icebound Spire")
+    return TR("얼음 첨탑", "Icebound Spire");
+  if (d.name == "Cinder Pit")
+    return TR("잿불 구덩이", "Cinder Pit");
+  if (d.name == "Ashen Reliquary")
+    return TR("잿빛 성골당", "Ashen Reliquary");
+  if (d.name == "Abyssal Citadel")
+    return TR("심연의 성채", "Abyssal Citadel");
   return d.name;
 }
 

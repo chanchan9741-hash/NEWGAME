@@ -44,5 +44,21 @@
   "rosterAutumnSmith": 1,
   "rosterWinterFarm": 0,
   "rosterWinterWood": 3,
-  "rosterWinterSmith": 2
+  "rosterWinterSmith": 2,
+  "maxNpcsLv1": 32,
+  "maxNpcsLv2": 52,
+  "maxNpcsLv3": 76,
+  "childEndDay": 8.0,
+  "youthEndDay": 20.0,
+  "elderStartDay": 80.0,
+  "naturalRetireDay": 110.0,
+  "settlerCharterCost": 120,
+  "settlerCharterDays": 3,
+  "birthSubsidyCost": 30,
+  "baseBirthDailyRate": 20.0,
+  "festivalCostGold": 100,
+  "festivalCostFood": 15,
+  "festivalDurationDays": 2,
+  "infirmaryHealFee": 10,
+  "sanitationCostGold": 50
 }

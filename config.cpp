@@ -356,6 +356,7 @@ static bool ApplyConfigDirectory(const fs::path& dir, GameConfig& tmp, int& file
         ReadBuildingSpec(r, "woodcutter", tmp.buildings.woodcutter);
         ReadBuildingSpec(r, "wardPylon", tmp.buildings.wardPylon);
         ReadBuildingSpec(r, "memorial", tmp.buildings.memorial);
+        ReadBuildingSpec(r, "infirmary", tmp.buildings.infirmary);
         ReadInt(r, "houseUpgradeLv2Gold", tmp.buildings.houseUpgradeLv2Gold);
         ReadInt(r, "houseUpgradeLv2Wood", tmp.buildings.houseUpgradeLv2Wood);
         ReadInt(r, "houseUpgradeLv3Gold", tmp.buildings.houseUpgradeLv3Gold);
@@ -471,6 +472,22 @@ static bool ApplyConfigDirectory(const fs::path& dir, GameConfig& tmp, int& file
         ReadInt(r, "rosterWinterFarm", tmp.sim.rosterWinterFarm);
         ReadInt(r, "rosterWinterWood", tmp.sim.rosterWinterWood);
         ReadInt(r, "rosterWinterSmith", tmp.sim.rosterWinterSmith);
+        ReadInt(r, "maxNpcsLv1", tmp.sim.maxNpcsLv1);
+        ReadInt(r, "maxNpcsLv2", tmp.sim.maxNpcsLv2);
+        ReadInt(r, "maxNpcsLv3", tmp.sim.maxNpcsLv3);
+        ReadFloat(r, "childEndDay", tmp.sim.childEndDay);
+        ReadFloat(r, "youthEndDay", tmp.sim.youthEndDay);
+        ReadFloat(r, "elderStartDay", tmp.sim.elderStartDay);
+        ReadFloat(r, "naturalRetireDay", tmp.sim.naturalRetireDay);
+        ReadInt(r, "settlerCharterCost", tmp.sim.settlerCharterCost);
+        ReadInt(r, "settlerCharterDays", tmp.sim.settlerCharterDays);
+        ReadInt(r, "birthSubsidyCost", tmp.sim.birthSubsidyCost);
+        ReadFloat(r, "baseBirthDailyRate", tmp.sim.baseBirthDailyRate);
+        ReadInt(r, "festivalCostGold", tmp.sim.festivalCostGold);
+        ReadInt(r, "festivalCostFood", tmp.sim.festivalCostFood);
+        ReadInt(r, "festivalDurationDays", tmp.sim.festivalDurationDays);
+        ReadInt(r, "infirmaryHealFee", tmp.sim.infirmaryHealFee);
+        ReadInt(r, "sanitationCostGold", tmp.sim.sanitationCostGold);
     });
 
     ok = ok && loadFile("combat.json", [&](const JsonValue& r) {

@@ -139,6 +139,7 @@ int GetBuildingDailyUpkeep(const GameState &gs, const Building &b) {
   case BLACKSMITH:        return 12;
   case TAVERN:            return 8;
   case ADVENTURER_LODGING:return 8;
+  case INFIRMARY:         return 8;
   case WARD_PYLON:
     if (!b.wardEnabled) return 0;
     return (IsLordPassiveActive(gs) && gs.lordOrigin == LORD_SCHOLAR) ? 6 : 12;
@@ -1924,16 +1925,21 @@ bool CheckAndTriggerDramaEvent(GameState& gs) {
         bool hasVeteranHero = false;
         int civCount = 0;
         int youthIdx = -1;
+        int adultFallbackIdx = -1;
         for (size_t i = 0; i < gs.npcs.size(); ++i) {
             const NPC& n = gs.npcs[i];
             if (n.isAdventurer && (n.adventurerLevel >= 2 || n.weaponKills >= 1)) hasVeteranHero = true;
             if (!n.isAdventurer && !n.isLord) {
                 civCount++;
-                if (!n.isGuard && !n.isMilitia && youthIdx < 0) youthIdx = (int)i;
+                if (!n.isGuard && !n.isMilitia && n.ageStage != AGE_CHILD && n.ageStage != AGE_ELDER) {
+                    if (n.ageStage == AGE_YOUTH && youthIdx < 0) youthIdx = (int)i;
+                    else if (adultFallbackIdx < 0) adultFallbackIdx = (int)i;
+                }
             }
         }
-        if (hasVeteranHero && civCount >= 4 && youthIdx >= 0) {
-            const NPC& y = gs.npcs[youthIdx];
+        int recruitIdx = (youthIdx >= 0) ? youthIdx : adultFallbackIdx;
+        if (hasVeteranHero && civCount >= 4 && recruitIdx >= 0) {
+            const NPC& y = gs.npcs[recruitIdx];
             DramaEvent ev;
             ev.type = DRAMA_TAVERN_RECRUIT;
             ev.targetNpcId = y.id;
@@ -2996,13 +3002,14 @@ Color GetAdventurerClassColor(AdventurerClass c) {
 
 float GetAdventurerMaxHp(const NPC& npc) {
     if (npc.isLord) return GetConfig().combat.lord.maxHp;
-    if (!npc.isAdventurer) return 100.0f;
+    float traitBonus = (npc.personalTrait == PTRAIT_STURDY || npc.personalTrait == PTRAIT_GLUTTON) ? 15.0f : 0.0f;
+    if (!npc.isAdventurer) return 100.0f + traitBonus;
     switch (npc.advClass) {
-        case ADV_WARRIOR: return 125.0f;
-        case ADV_ARCHER:  return 95.0f;
-        case ADV_MAGE:    return 85.0f;
-        case ADV_CLERIC:  return 100.0f;
-        default:          return 100.0f;
+        case ADV_WARRIOR: return 125.0f + traitBonus;
+        case ADV_ARCHER:  return 95.0f + traitBonus;
+        case ADV_MAGE:    return 85.0f + traitBonus;
+        case ADV_CLERIC:  return 100.0f + traitBonus;
+        default:          return 100.0f + traitBonus;
     }
 }
 
@@ -3631,12 +3638,28 @@ void InitFrontierMap(GameState& gs, int sector, LordOrigin origin,
     if (y != 20)
       placeFence(FE, y);
 
-  // 5 Starting Citizens grouped into 2 families
-  gs.npcs.push_back(SpawnCitizen(gs, 20, 20, 1, "Smith"));
-  gs.npcs.push_back(SpawnCitizen(gs, 19, 20, 1, "Smith"));
-  gs.npcs.push_back(SpawnCitizen(gs, 21, 20, 1, "Smith"));
-  gs.npcs.push_back(SpawnCitizen(gs, 20, 19, 2, "Miller"));
-  gs.npcs.push_back(SpawnCitizen(gs, 20, 21, 2, "Miller"));
+  // 5 Starting Citizens grouped into 2 settled families with realistic ages, traits & starter homes
+  {
+    NPC s1 = SpawnCitizen(gs, 20, 20, 1, "Smith");
+    s1.gender = "Male"; s1.ageDays = 28.0f; s1.ageStage = AGE_ADULT; s1.homeX = 21; s1.homeY = 18; s1.personalTrait = PTRAIT_DILIGENT;
+    NPC s2 = SpawnCitizen(gs, 19, 20, 1, "Smith");
+    s2.gender = "Female"; s2.ageDays = 26.0f; s2.ageStage = AGE_ADULT; s2.homeX = 21; s2.homeY = 18; s2.personalTrait = PTRAIT_STURDY;
+    s2.health = GetAdventurerMaxHp(s2);
+    NPC s3 = SpawnCitizen(gs, 21, 20, 1, "Smith");
+    s3.ageDays = 14.0f; s3.ageStage = AGE_YOUTH; s3.homeX = 21; s3.homeY = 18; s3.personalTrait = PTRAIT_BOOKWORM;
+
+    NPC m1 = SpawnCitizen(gs, 20, 19, 2, "Miller");
+    m1.gender = "Male"; m1.ageDays = 25.0f; m1.ageStage = AGE_ADULT; m1.homeX = 21; m1.homeY = 22; m1.personalTrait = PTRAIT_OPTIMIST;
+    NPC m2 = SpawnCitizen(gs, 20, 21, 2, "Miller");
+    m2.gender = "Female"; m2.ageDays = 23.0f; m2.ageStage = AGE_ADULT; m2.homeX = 21; m2.homeY = 22; m2.personalTrait = PTRAIT_SOCIABLE;
+
+    gs.npcs.push_back(s1);
+    gs.npcs.push_back(s2);
+    gs.npcs.push_back(s3);
+    gs.npcs.push_back(m1);
+    gs.npcs.push_back(m2);
+    SyncFamilyAccountsFromNpcs(gs);
+  }
   RecordDailyEconSnapshot(gs);
 
   // 3 Frontier Dungeons scaled by sector, Biome-themed names, deterministic Seeded coordinates & Modifiers
@@ -3819,5 +3842,1259 @@ bool IsTileExplored(const GameState& gs, int x, int y) {
     if (!gs.fogEnabled) return true;
     if (x < 0 || x >= GRID_SIZE || y < 0 || y >= GRID_SIZE) return false;
     return gs.fogGrid[y][x] >= 1;
+}
+
+// ============================================================================
+// M6-1: TRANSPARENT IMMIGRATION, EMIGRATION, MARRIAGE, BIRTH & LIFECYCLE
+// ============================================================================
+int GetTerritoryMaxNpcs(const GameState& gs) {
+    const SimulationConfig& sc = GetConfig().sim;
+    if (gs.territoryLevel >= 3) return std::max(sc.maxNpcs, sc.maxNpcsLv3);
+    if (gs.territoryLevel == 2) return std::max(sc.maxNpcs, sc.maxNpcsLv2);
+    return std::max(16, sc.maxNpcsLv1);
+}
+
+int GetCivilianCount(const GameState& gs) {
+    int cnt = 0;
+    for (const auto& n : gs.npcs) {
+        if (!n.isAdventurer && !n.isLord && n.health > 0.0f) cnt++;
+    }
+    return cnt;
+}
+
+int GetAdventurerCount(const GameState& gs) {
+    int cnt = 0;
+    for (const auto& n : gs.npcs) {
+        if (n.isAdventurer && n.health > 0.0f) cnt++;
+    }
+    return cnt;
+}
+
+int GetInnCapacity(const GameState& gs) {
+    int lodgings = 0;
+    for (int y = 0; y < GRID_SIZE; ++y) {
+        for (int x = 0; x < GRID_SIZE; ++x) {
+            if (!gs.grid[y][x].isRuined && gs.grid[y][x].type == ADVENTURER_LODGING) {
+                lodgings++;
+            }
+        }
+    }
+    return lodgings * 4;
+}
+
+AgeStage ComputeAgeStage(float ageDays) {
+    const SimulationConfig& sc = GetConfig().sim;
+    if (ageDays < sc.childEndDay) return AGE_CHILD;
+    if (ageDays < sc.youthEndDay) return AGE_YOUTH;
+    if (ageDays < sc.elderStartDay) return AGE_ADULT;
+    return AGE_ELDER;
+}
+
+const char* GetAgeStageName(AgeStage stage) {
+    switch (stage) {
+        case AGE_CHILD: return TR("아동", "Child");
+        case AGE_YOUTH: return TR("청년", "Youth");
+        case AGE_ADULT: return TR("장년", "Adult");
+        case AGE_ELDER: return TR("노년", "Elder");
+        default:        return TR("장년", "Adult");
+    }
+}
+
+const char* GetAgeStageShortTag(AgeStage stage) {
+    switch (stage) {
+        case AGE_CHILD: return TR("아", "C");
+        case AGE_YOUTH: return TR("청", "Y");
+        case AGE_ADULT: return TR("장", "A");
+        case AGE_ELDER: return TR("노", "E");
+        default:        return TR("장", "A");
+    }
+}
+
+float GetNpcAgeWorkMult(const NPC& npc, bool isCraft) {
+    if (npc.isAdventurer || npc.isLord) return 1.0f;
+    switch (npc.ageStage) {
+        case AGE_CHILD: return 0.0f;
+        case AGE_YOUTH: return 0.85f;
+        case AGE_ADULT: return 1.00f;
+        case AGE_ELDER: return isCraft ? 1.20f : 0.70f;
+        default:        return 1.00f;
+    }
+}
+
+float GetNpcAgeFoodMult(const NPC& npc) {
+    if (npc.isAdventurer || npc.isLord) return 1.0f;
+    switch (npc.ageStage) {
+        case AGE_CHILD: return 0.50f;
+        case AGE_YOUTH: return 1.00f;
+        case AGE_ADULT: return 1.10f;
+        case AGE_ELDER: return 0.80f;
+        default:        return 1.00f;
+    }
+}
+
+bool CanNpcConscript(const NPC& npc) {
+    if (npc.isLord || npc.isAdventurer || npc.isGuard || npc.isMilitia) return false;
+    if (npc.ageStage == AGE_CHILD || npc.ageStage == AGE_ELDER) return false;
+    return true;
+}
+
+AttractionBreakdown ComputeSettlementAttraction(const GameState& gs) {
+    AttractionBreakdown ab;
+    ab.baseScore = 50;
+
+    int civs = GetCivilianCount(gs);
+    int hutCap = GetTotalHousingCapacity(gs);
+    ab.freeBeds = std::max(0, hutCap - civs);
+
+    if (ab.freeBeds >= 3) ab.housingBonus = 15;
+    else if (ab.freeBeds >= 1) ab.housingBonus = 10;
+
+    int totalFood = gs.townMeat + gs.townPlant;
+    int effPop = std::max(1, civs);
+    if (totalFood < 20 || gs.townFirewood < 10) ab.supplyBonus = -30;
+    else if (totalFood >= effPop * 10 && gs.townFirewood >= effPop * 5) ab.supplyBonus = 15;
+    else if (totalFood >= effPop * 6 && gs.townFirewood >= effPop * 3) ab.supplyBonus = 8;
+
+    int taxPct = GetEffectiveTaxRatePct(gs);
+    if (taxPct <= 60) ab.taxEffect = 15;
+    else if (taxPct <= 90) ab.taxEffect = 10;
+    else if (taxPct >= 160) ab.taxEffect = -35;
+    else if (taxPct >= 130) ab.taxEffect = -15;
+
+    if (gs.wagePolicy >= 2) ab.wageEffect = 10;
+    else if (gs.wagePolicy <= 0) ab.wageEffect = -8;
+
+    bool hasTavern = false, hasPlaza = false, hasInfirmary = false;
+    for (int y = 0; y < GRID_SIZE; ++y) {
+        for (int x = 0; x < GRID_SIZE; ++x) {
+            const Building& b = gs.grid[y][x];
+            if (b.isRuined) continue;
+            if (b.type == TAVERN) hasTavern = true;
+            if (b.type == TOWN_SQUARE || b.type == MEMORIAL) hasPlaza = true;
+            if (b.type == INFIRMARY) hasInfirmary = true;
+        }
+    }
+    ab.infraBonus = (hasTavern ? 5 : 0) + (hasPlaza ? 5 : 0) + (hasInfirmary ? 8 : 0);
+
+    if (gs.prosperityScore >= 65) ab.prosperityBonus = 10;
+    else if (gs.prosperityScore >= 45) ab.prosperityBonus = 5;
+
+    if (gs.settlerCharterDays > 0) ab.charterBonus += 30;
+    if (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_AUTUMN_HARVEST) ab.charterBonus += 20;
+
+    if (gs.settlementUnrest >= 65.0f) ab.unrestPenalty = -30;
+    else if (gs.settlementUnrest >= 40.0f) ab.unrestPenalty = -20;
+
+    if (gs.invasionActive || gs.currentWeather == WEATHER_BLIZZARD) ab.hazardPenalty -= 15;
+    int sickCnt = CountSickCitizens(gs);
+    if (sickCnt > 0) ab.hazardPenalty -= std::min(15, sickCnt * 5);
+    if (gs.recentCitizenDeathDays > 0) ab.tragedyPenalty = -20;
+
+    float moodSum = 0.0f;
+    int moodCnt = 0;
+    for (const auto& n : gs.npcs) {
+        if (!n.isAdventurer && !n.isLord && n.health > 0.0f) {
+            moodSum += n.mood;
+            moodCnt++;
+        }
+    }
+    ab.avgCivMood = (moodCnt > 0) ? (moodSum / (float)moodCnt) : 75.0f;
+
+    int rawSum = ab.baseScore + ab.housingBonus + ab.supplyBonus + ab.taxEffect +
+                 ab.wageEffect + ab.infraBonus + ab.prosperityBonus + ab.charterBonus +
+                 ab.unrestPenalty + ab.hazardPenalty + ab.tragedyPenalty;
+    ab.total = std::max(0, std::min(100, rawSum));
+
+    int maxNpcs = GetTerritoryMaxNpcs(gs);
+    if ((int)gs.npcs.size() >= maxNpcs) {
+        ab.dailyProgressRate = 0.0f;
+        ab.blockerReason = TR("영토 인구 상한 도달 (영토 확장 필요)", "Territory pop cap reached (Expand land)");
+    } else if (ab.freeBeds <= 0) {
+        ab.dailyProgressRate = 0.0f;
+        ab.blockerReason = TR("빈 민가 침대 없음 (민가 건설·증축 필요)", "No free hut beds (Build/Upgrade house)");
+    } else if (ab.total < 35) {
+        ab.dailyProgressRate = 0.0f;
+        ab.blockerReason = TR("정착 매력도 35 미만 (세율·식량·민심 개선)", "Attraction below 35 (Fix tax/food/mood)");
+    } else {
+        float rate = 18.0f + (float)(ab.total - 35) * 0.85f;
+        if (gs.settlerCharterDays > 0) rate *= 2.0f;
+        if (HasEdict(gs, EDICT_FREE_PORT)) rate *= 1.25f;
+        ab.dailyProgressRate = rate;
+    }
+    return ab;
+}
+
+AdventurerArrivalInfo ComputeAdventurerArrivalInfo(const GameState& gs) {
+    AdventurerArrivalInfo info;
+    info.currentCount = GetAdventurerCount(gs);
+    info.capacity = GetInnCapacity(gs);
+    info.progress = gs.adventurerImmigrantProgress;
+    const SimulationConfig& sc = GetConfig().sim;
+    bool raidsUnlocked = (gs.currentSeason != SPRING || gs.currentDay >= 3 || gs.frontierSector > 1);
+
+    if (info.capacity <= 0) {
+        info.canProgress = false;
+        info.dailyRate = 0.0f;
+        info.statusReason = TR("모험가 여관 건설 필요 (채당 4명 수용)", "Build Adventurer Inn (4 beds each)");
+    } else if (!raidsUnlocked) {
+        info.canProgress = false;
+        info.dailyRate = 0.0f;
+        info.statusReason = TR("봄 3일차 개방 대기 (초반 안정 기간)", "Unlocks on Spring Day 3 (Grace period)");
+    } else if (info.currentCount >= info.capacity) {
+        info.canProgress = false;
+        info.dailyRate = 0.0f;
+        info.statusReason = TR("여관 정원 가득 참 (여관 추가 건설)", "Inn full (Build another Inn)");
+    } else if ((int)gs.npcs.size() >= GetTerritoryMaxNpcs(gs)) {
+        info.canProgress = false;
+        info.dailyRate = 0.0f;
+        info.statusReason = TR("영토 인구 상한 도달 (영토 확장 필요)", "Territory pop cap reached");
+    } else {
+        info.canProgress = true;
+        float prospImmMult = (gs.prosperityScore >= 60) ? 0.80f : (gs.prosperityScore < 25 ? 1.30f : 1.0f);
+        float advInt = sc.adventurerImmigrantInterval * prospImmMult * (HasEdict(gs, EDICT_FREE_PORT) ? 0.50f : 1.0f);
+        if (gs.marketRegime == MARKET_GUILD_FESTIVAL) advInt *= 0.70f;
+        if (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_SUMMER_TOURNEY) advInt *= 0.50f;
+        if (gs.factionRep[FACTION_ADVENTURERS] < 30) advInt *= 2.0f;
+        info.dailyRate = (fmaxf(1.0f, sc.dayDuration) / fmaxf(5.0f, advInt)) * 100.0f;
+
+        if (gs.factionRep[FACTION_ADVENTURERS] < 30) {
+            info.statusReason = TR("길드 보이콧 중 (유입 속도 절반)", "Guild Boycott (Arrival speed 50%)");
+        } else if (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_SUMMER_TOURNEY) {
+            info.statusReason = TR("여름 검술제 개최 가속 (2배 유입)", "Summer Tourney Festival (2x speed)");
+        } else if (gs.marketRegime == MARKET_GUILD_FESTIVAL) {
+            info.statusReason = TR("길드 대축제 가속 (+30% 유입)", "Guild Festival boost (+30% speed)");
+        } else if (HasEdict(gs, EDICT_FREE_PORT)) {
+            info.statusReason = TR("자유항 칙령 가속 (2배 유입)", "Free Port Edict boost (2x speed)");
+        } else {
+            info.statusReason = TR("정상 합류 진행 중 (남/동문 진입)", "Arrivals active via Gate roads");
+        }
+    }
+    return info;
+}
+
+FamilyBirthStatus EvaluateFamilyBirthStatus(const GameState& gs, int familyId) {
+    FamilyBirthStatus st;
+    st.familyId = familyId;
+    const FamilyAccount* fa = FindFamilyAccount(gs, familyId);
+    if (fa) {
+        st.surname = fa->surname;
+        st.treasuryGold = fa->gold;
+        st.birthProgress = fa->birthProgress;
+    } else {
+        st.surname = GetFamilyNameById(gs, familyId);
+    }
+
+    float moodSum = 0.0f;
+    bool anyFrostbite = false;
+    for (const auto& n : gs.npcs) {
+        if (n.isAdventurer || n.isLord || n.health <= 0.0f || n.familyId != familyId) continue;
+        st.totalMembers++;
+        moodSum += n.mood;
+        if (n.hasFrostbite) anyFrostbite = true;
+        if (n.ageStage == AGE_CHILD) st.children++;
+        else if (n.ageStage == AGE_YOUTH) st.youths++;
+        else if (n.ageStage == AGE_ADULT) st.adults++;
+        else st.elders++;
+        if (st.homeX < 0 && n.homeX >= 0 && n.homeX < GRID_SIZE && n.homeY >= 0 && n.homeY < GRID_SIZE) {
+            const Building& hb = gs.grid[n.homeY][n.homeX];
+            if (hb.type == PEASANT_HUT && !hb.isRuined) {
+                st.homeX = n.homeX;
+                st.homeY = n.homeY;
+            }
+        }
+    }
+    if (st.totalMembers > 0) st.avgMood = moodSum / (float)st.totalMembers;
+
+    bool hasWarmOrCoopBackyard = false;
+    if (st.homeX >= 0 && st.homeY >= 0) {
+        const Building& hb = gs.grid[st.homeY][st.homeX];
+        int cap = GetHousePopCapacity(hb.level);
+        int occ = 0;
+        for (const auto& p : gs.npcs) {
+            if (!p.isLord && p.homeX == st.homeX && p.homeY == st.homeY) occ++;
+        }
+        st.freeBedsInHome = std::max(0, cap - occ);
+        if (hb.level >= 2 && (hb.backyard == BACKYARD_HEARTH || hb.backyard == BACKYARD_COOP)) {
+            hasWarmOrCoopBackyard = true;
+        }
+    }
+
+    st.condHasBed = (st.homeX >= 0 && st.freeBedsInHome >= 1);
+    st.condHasCouple = ((st.adults + st.youths) >= 2);
+    st.condSurvivalOk = ((gs.townMeat + gs.townPlant) > 0 && !anyFrostbite);
+    st.condMoodWealthOk = (st.avgMood >= 55.0f && st.treasuryGold >= 20.0f);
+    st.canProgress = (st.totalMembers > 0 && st.condHasBed && st.condHasCouple &&
+                      st.condSurvivalOk && st.condMoodWealthOk);
+
+    if (st.canProgress) {
+        const SimulationConfig& sc = GetConfig().sim;
+        float mult = 1.0f;
+        if (hasWarmOrCoopBackyard) mult += 0.20f;
+        if (st.avgMood >= 80.0f) mult += 0.15f;
+        if (gs.birthSubsidyEnabled) mult += 0.30f;
+        if (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_SPRING_SOWING) mult += 0.35f;
+        st.dailyRate = fmaxf(5.0f, sc.baseBirthDailyRate) * mult;
+    } else {
+        st.dailyRate = 0.0f;
+        if (!st.condHasCouple) st.missingReason = TR("성인/청년 2명 필요 (혼인 대기)", "Need 2+ Adults/Youths");
+        else if (!st.condHasBed) st.missingReason = TR("빈 침대 부족 (민가 증축 필요)", "No empty bed (Upgrade Hut)");
+        else if (!st.condSurvivalOk) st.missingReason = TR("식량 비축 및 동상 해소 필요", "Need food & no frostbite");
+        else st.missingReason = TR("기분 55+ · 가문 금고 20g+ 필요", "Need Mood 55+ & 20g+");
+    }
+    return st;
+}
+
+bool ActivateSettlerCharter(GameState& gs) {
+    const SimulationConfig& sc = GetConfig().sim;
+    if (gs.settlerCharterDays > 0) {
+        ShowBanner(gs, TR("이미 정착민 초청 공고가 발효 중입니다.", "Settler Charter is already active."), COLOR_GOLD, 2.2f);
+        return false;
+    }
+    if (gs.gold < sc.settlerCharterCost) {
+        std::string err = (GetLanguage() == LANG_KO)
+            ? ("금고 부족: 정착민 초청 공고에 " + std::to_string(sc.settlerCharterCost) + "g가 필요합니다.")
+            : ("Need " + std::to_string(sc.settlerCharterCost) + "g for Settler Charter.");
+        ShowBanner(gs, err, COLOR_HEALTH, 2.5f);
+        return false;
+    }
+    gs.gold -= sc.settlerCharterCost;
+    gs.econ.dailyUpkeep += sc.settlerCharterCost;
+    gs.settlerCharterDays = std::max(1, sc.settlerCharterDays);
+    PlayUiSfx(SFX_WARHORN, 0.75f);
+    std::string msg = (GetLanguage() == LANG_KO)
+        ? ("정착민 초청 공고 발효! (" + std::to_string(gs.settlerCharterDays) + "일간 매력도 +30 · 이주 속도 2배)")
+        : ("Settler Charter issued! (" + std::to_string(gs.settlerCharterDays) + "d: Attraction +30 & 2x immigration)");
+    ShowBanner(gs, msg, COLOR_SURPLUS, 3.5f);
+    AddChronicleEntry(gs, 0, msg, 20, 20);
+    return true;
+}
+
+void ToggleBirthSubsidy(GameState& gs) {
+    gs.birthSubsidyEnabled = !gs.birthSubsidyEnabled;
+    const SimulationConfig& sc = GetConfig().sim;
+    std::string msg = gs.birthSubsidyEnabled
+        ? ((GetLanguage() == LANG_KO)
+               ? ("출산 장려 보조금 ON (출산 시 가문에 " + std::to_string(sc.birthSubsidyCost) + "g 지원 · 출산 속도 +30%)")
+               : ("Birth Subsidy ON (" + std::to_string(sc.birthSubsidyCost) + "g per birth · +30% birth speed)"))
+        : std::string(TR("출산 장려 보조금 OFF", "Birth Subsidy OFF"));
+    ShowBanner(gs, msg, gs.birthSubsidyEnabled ? COLOR_SURPLUS : COLOR_TEXT_MUTED, 2.6f);
+}
+
+static void PickEntryGateAndPath(const GameState& gs, int destX, int destY,
+                                 int& outGateX, int& outGateY, std::vector<Vector2>& outPath) {
+    int preferEast = GetRandomValue(0, 1);
+    int gates[3][2] = {
+        { preferEast ? 37 : 20, preferEast ? 20 : 37 },
+        { preferEast ? 20 : 37, preferEast ? 37 : 20 },
+        { 20, 26 }
+    };
+    for (int g = 0; g < 3; ++g) {
+        int gx = gates[g][0];
+        int gy = gates[g][1];
+        std::vector<Vector2> p = FindPathBFS(gx, gy, destX, destY, gs.grid);
+        if (!p.empty()) {
+            outGateX = gx;
+            outGateY = gy;
+            outPath = std::move(p);
+            return;
+        }
+    }
+    outGateX = 20;
+    outGateY = 26;
+    outPath = FindPathBFS(20, 26, 20, 20, gs.grid);
+}
+
+bool SpawnImmigrantArrival(GameState& gs) {
+    int maxNpcs = GetTerritoryMaxNpcs(gs);
+    if ((int)gs.npcs.size() >= maxNpcs) return false;
+
+    int coupleHutX = -1, coupleHutY = -1;
+    int singleNewFamHutX = -1, singleNewFamHutY = -1;
+    int joinHutX = -1, joinHutY = -1, joinFamId = 0;
+    std::string joinFamName;
+
+    for (int hy = 0; hy < GRID_SIZE; ++hy) {
+        for (int hx = 0; hx < GRID_SIZE; ++hx) {
+            const Building& hb = gs.grid[hy][hx];
+            if (hb.isRuined || hb.type != PEASANT_HUT) continue;
+            int occ = 0;
+            std::vector<int> hfams;
+            for (const auto& p : gs.npcs) {
+                if (!p.isLord && p.homeX == hx && p.homeY == hy) {
+                    occ++;
+                    if (!p.isAdventurer && p.familyId > 0 &&
+                        std::find(hfams.begin(), hfams.end(), p.familyId) == hfams.end()) {
+                        hfams.push_back(p.familyId);
+                    }
+                }
+            }
+            int freeB = GetHousePopCapacity(hb.level) - occ;
+            if (freeB <= 0) continue;
+            bool hasFreeFam = ((int)hfams.size() < GetHouseFamilyCapacity(hb.level));
+            if (hasFreeFam) {
+                if (freeB >= 2 && coupleHutX < 0) { coupleHutX = hx; coupleHutY = hy; }
+                if (singleNewFamHutX < 0) { singleNewFamHutX = hx; singleNewFamHutY = hy; }
+            }
+            if (joinFamId == 0 && !hfams.empty()) {
+                joinHutX = hx;
+                joinHutY = hy;
+                joinFamId = hfams[0];
+                joinFamName = GetFamilyNameById(gs, joinFamId);
+            }
+        }
+    }
+
+    int destX = 20, destY = 20;
+    int gateX = 20, gateY = 37;
+    std::vector<Vector2> walkPath;
+
+    // Prioritize settling a new 2-adult couple family whenever an empty family slot + 2 beds exist
+    if (coupleHutX >= 0 && ((int)gs.npcs.size() + 2) <= maxNpcs) {
+        destX = coupleHutX;
+        destY = coupleHutY;
+        PickEntryGateAndPath(gs, destX, destY, gateX, gateY, walkPath);
+
+        NPC p1 = SpawnCitizen(gs, gateX, gateY, 0, "", true);
+        p1.gender = "Male";
+        p1.ageDays = (float)GetRandomValue(22, 32);
+        p1.ageStage = ComputeAgeStage(p1.ageDays);
+        EnsureNpcPersonalTrait(p1);
+        p1.health = GetAdventurerMaxHp(p1);
+        p1.homeX = destX; p1.homeY = destY;
+        p1.isArrivingImmigrant = true;
+        p1.path = walkPath;
+        p1.targetNodeIndex = 0;
+        p1.isIdle = false;
+
+        NPC p2 = SpawnCitizen(gs, gateX, gateY, p1.familyId, p1.familyName, false);
+        p2.gender = "Female";
+        p2.ageDays = (float)GetRandomValue(21, 30);
+        p2.ageStage = ComputeAgeStage(p2.ageDays);
+        EnsureNpcPersonalTrait(p2);
+        p2.health = GetAdventurerMaxHp(p2);
+        p2.homeX = destX; p2.homeY = destY;
+        p2.isArrivingImmigrant = true;
+        p2.path = walkPath;
+        p2.targetNodeIndex = 0;
+        p2.isIdle = false;
+        p2.gridPos.x = fminf((float)(GRID_SIZE - 2), p1.gridPos.x + 0.35f);
+        ChangeOpinion(p1, p2.name, 65);
+        ChangeOpinion(p2, p1.name, 65);
+
+        if (FamilyAccount* fa = FindFamilyAccount(gs, p1.familyId)) {
+            fa->gold = fmaxf(fa->gold, 40.0f);
+        }
+        gs.npcs.push_back(p1);
+        gs.npcs.push_back(p2);
+        SyncFamilyAccountsFromNpcs(gs);
+        gs.totalImmigrants += 2;
+
+        gs.floatTexts.push_back(FloatingText{
+            TR("+이주민 부부 합류", "+Settler Couple Arrived"),
+            GetIsometricPos((float)gateX, (float)gateY), 3.0f, COLOR_SURPLUS
+        });
+        std::string msg = (GetLanguage() == LANG_KO)
+            ? ("환영: 신규 이주민 부부(" + p1.familyName + " 가문 · 2인)가 관문 도로로 입성했습니다!")
+            : ("WELCOME: Settler couple (" + p1.familyName + " family, 2 adults) marched through the gate!");
+        ShowBanner(gs, msg, COLOR_MOOD, 3.5f);
+        AddChronicleEntry(gs, 0, msg, gateX, gateY);
+        return true;
+    }
+
+    int targetHutX = -1, targetHutY = -1, targetFamId = 0;
+    std::string targetFamName;
+    if (singleNewFamHutX >= 0 && (joinFamId == 0 || GetRandomValue(0, 1) == 0)) {
+        targetHutX = singleNewFamHutX;
+        targetHutY = singleNewFamHutY;
+    } else if (joinHutX >= 0) {
+        targetHutX = joinHutX;
+        targetHutY = joinHutY;
+        targetFamId = joinFamId;
+        targetFamName = joinFamName;
+    } else {
+        return false;
+    }
+
+    destX = targetHutX;
+    destY = targetHutY;
+    PickEntryGateAndPath(gs, destX, destY, gateX, gateY, walkPath);
+
+    NPC c = SpawnCitizen(gs, gateX, gateY, targetFamId, targetFamName, targetFamId == 0);
+    c.ageDays = (float)GetRandomValue(20, 34);
+    c.ageStage = ComputeAgeStage(c.ageDays);
+    EnsureNpcPersonalTrait(c);
+    c.health = GetAdventurerMaxHp(c);
+    c.homeX = destX;
+    c.homeY = destY;
+    c.isArrivingImmigrant = true;
+    c.path = walkPath;
+    c.targetNodeIndex = 0;
+    c.isIdle = false;
+    if (targetFamId == 0) {
+        if (FamilyAccount* fa = FindFamilyAccount(gs, c.familyId)) {
+            fa->gold = fmaxf(fa->gold, 40.0f);
+        }
+    }
+    gs.npcs.push_back(c);
+    SyncFamilyAccountsFromNpcs(gs);
+    gs.totalImmigrants += 1;
+
+    gs.floatTexts.push_back(FloatingText{
+        TR("+이주민 합류", "+Settler Arrived"),
+        GetIsometricPos((float)gateX, (float)gateY), 3.0f, COLOR_SURPLUS
+    });
+    std::string msg = (GetLanguage() == LANG_KO)
+        ? ("환영: 신규 이주민 " + c.name + " (" + c.familyName + " 가문)이 관문 도로로 도착했습니다!")
+        : ("WELCOME: New settler " + c.name + " (" + c.familyName + ") marched in via the gate road!");
+    ShowBanner(gs, msg, COLOR_MOOD, 3.2f);
+    return true;
+}
+
+bool SpawnAdventurerArrival(GameState& gs) {
+    if ((int)gs.npcs.size() >= GetTerritoryMaxNpcs(gs)) return false;
+    if (GetAdventurerCount(gs) >= GetInnCapacity(gs)) return false;
+
+    int innX = 20, innY = 20;
+    for (int y = 0; y < GRID_SIZE; ++y) {
+        for (int x = 0; x < GRID_SIZE; ++x) {
+            if (!gs.grid[y][x].isRuined && gs.grid[y][x].type == ADVENTURER_LODGING) {
+                innX = x; innY = y;
+                break;
+            }
+        }
+    }
+
+    int gateX = 20, gateY = 37;
+    std::vector<Vector2> walkPath;
+    PickEntryGateAndPath(gs, innX, innY, gateX, gateY, walkPath);
+
+    NPC adv = SpawnAdventurer(gs, gateX, gateY);
+    adv.ageDays = (float)GetRandomValue(22, 36);
+    adv.ageStage = AGE_ADULT;
+    EnsureNpcPersonalTrait(adv);
+    adv.health = GetAdventurerMaxHp(adv);
+    adv.isArrivingImmigrant = true;
+    adv.path = walkPath;
+    adv.targetNodeIndex = 0;
+    adv.isIdle = false;
+    if (gs.factionRep[FACTION_CLERGY] < 30 && adv.advClass == ADV_CLERIC) {
+        adv.advClass = ADV_WARRIOR;
+        adv.health = GetAdventurerMaxHp(adv);
+    }
+    if (gs.factionRep[FACTION_ADVENTURERS] >= 75) adv.adventurerLevel = std::max(adv.adventurerLevel, 2);
+    gs.npcs.push_back(adv);
+    UpdateAdventurerParties(gs);
+    gs.floatTexts.push_back(FloatingText{
+        TR("+모험가 합류", "+Hero Arrived"),
+        GetIsometricPos((float)gateX, (float)gateY), 2.8f, COLOR_INN
+    });
+    ShowBanner(gs, TR("환영: 새로운 모험가가 관문 도로를 통해 여관에 도착했습니다!",
+                      "WELCOME: A new Adventurer marched in toward the Inn!"), COLOR_INN, 3.0f);
+    return true;
+}
+
+void ProcessDailyPopulationAndLifecycle(GameState& gs) {
+    const SimulationConfig& sc = GetConfig().sim;
+    if (gs.settlerCharterDays > 0) gs.settlerCharterDays--;
+    if (gs.recentCitizenDeathDays > 0) gs.recentCitizenDeathDays--;
+
+    // 1. Daily Aging, Stage Milestones & Peaceful Elder Retirement (110d+)
+    int livingCivs = GetCivilianCount(gs);
+    for (int i = (int)gs.npcs.size() - 1; i >= 0; --i) {
+        NPC& n = gs.npcs[i];
+        if (n.isAdventurer || n.isLord || n.health <= 0.0f) continue;
+
+        AgeStage prevStage = n.ageStage;
+        n.ageDays += 1.0f;
+        n.ageStage = ComputeAgeStage(n.ageDays);
+
+        if (n.ageStage != prevStage) {
+            Vector2 wp = GetIsometricPos(n.gridPos.x, n.gridPos.y);
+            if (prevStage == AGE_CHILD && n.ageStage == AGE_YOUTH) {
+                n.isIdle = true;
+                n.path.clear();
+                gs.floatTexts.push_back(FloatingText{ TR("청년 성장! (도제 노동)", "Grew to Youth!"), wp, 2.6f, COLOR_SURPLUS });
+                std::string gMsg = (GetLanguage() == LANG_KO)
+                    ? ("성장 알림: " + n.name + " (" + n.familyName + ")이(가) 청년으로 자라 도제 노동을 시작합니다!")
+                    : ("Milestone: " + n.name + " (" + n.familyName + ") came of age as a Youth worker!");
+                ShowBanner(gs, gMsg, COLOR_SURPLUS, 3.0f);
+            } else if (prevStage == AGE_YOUTH && n.ageStage == AGE_ADULT) {
+                gs.floatTexts.push_back(FloatingText{ TR("장년 성인식!", "Became Adult!"), wp, 2.4f, COLOR_GOLD });
+            } else if (prevStage == AGE_ADULT && n.ageStage == AGE_ELDER) {
+                if (n.isMilitia) {
+                    n.isMilitia = false;
+                    n.isSelected = false;
+                }
+                gs.floatTexts.push_back(FloatingText{ TR("원로 장인 등극!", "Became Elder Mentor!"), wp, 2.6f, COLOR_GOLD });
+            }
+        }
+
+        // Peaceful natural retirement at 110d+ (estate remains safely in Family Treasury; never wipes last 2 citizens)
+        if (n.ageDays >= sc.naturalRetireDay && livingCivs > 2) {
+            bool retireNow = (n.ageDays >= sc.naturalRetireDay + 10.0f) || (GetRandomValue(1, 100) <= 25);
+            if (retireNow) {
+                if (n.weaponTier >= 1 && n.namedTrait > 0) RecoverNamedWeaponToVault(gs, n);
+                std::string rMsg = (GetLanguage() == LANG_KO)
+                    ? ("평온한 은퇴: " + n.familyName + " 가문의 원로 " + n.name + "이(가) 천수를 누리고 은퇴했습니다 (유산은 가문 금고 보존).")
+                    : ("Peaceful Passing: Elder " + n.name + " (" + n.familyName + ") passed peacefully (estate kept in family treasury).");
+                AddChronicleEntry(gs, 0, rMsg, 20, 20);
+                ShowBanner(gs, rMsg, COLOR_TEXT_MUTED, 3.0f);
+                gs.npcs.erase(gs.npcs.begin() + i);
+                livingCivs--;
+            }
+        }
+    }
+
+    // 2. Auto-Marriage & Household Merging for Single Eligible Adults/Youths
+    {
+        std::vector<int> singleIndices;
+        for (size_t i = 0; i < gs.npcs.size(); ++i) {
+            const NPC& n = gs.npcs[i];
+            if (n.isAdventurer || n.isLord || n.health <= 0.0f) continue;
+            if (n.ageStage == AGE_CHILD || n.ageStage == AGE_ELDER) continue;
+            if (n.ageStage == AGE_YOUTH && n.ageDays < 16.0f) continue;
+            int famAdults = 0;
+            for (const auto& m : gs.npcs) {
+                if (!m.isAdventurer && !m.isLord && m.familyId == n.familyId &&
+                    (m.ageStage == AGE_ADULT || m.ageStage == AGE_YOUTH)) {
+                    famAdults++;
+                }
+            }
+            if (famAdults == 1) singleIndices.push_back((int)i);
+        }
+        if (singleIndices.size() >= 2) {
+            int idxA = -1, idxB = -1;
+            for (size_t a = 0; a < singleIndices.size() && idxA < 0; ++a) {
+                for (size_t b = a + 1; b < singleIndices.size(); ++b) {
+                    const NPC& na = gs.npcs[singleIndices[a]];
+                    const NPC& nb = gs.npcs[singleIndices[b]];
+                    if (na.familyId == nb.familyId) continue;
+                    // Prefer opposite gender or positive social opinion
+                    bool goodMatch = (na.gender != nb.gender) || (GetOpinion(na, nb.name) >= 10);
+                    if (!goodMatch) continue;
+                    // Check whether either home has room for the spouse
+                    auto homeHasBed = [&](int hx, int hy) -> bool {
+                        if (hx < 0 || hy < 0 || hx >= GRID_SIZE || hy >= GRID_SIZE) return false;
+                        const Building& hb = gs.grid[hy][hx];
+                        if (hb.type != PEASANT_HUT || hb.isRuined) return false;
+                        int occ = 0;
+                        for (const auto& p : gs.npcs) if (!p.isLord && p.homeX == hx && p.homeY == hy) occ++;
+                        return occ < GetHousePopCapacity(hb.level);
+                    };
+                    if (homeHasBed(na.homeX, na.homeY)) { idxA = singleIndices[a]; idxB = singleIndices[b]; break; }
+                    if (homeHasBed(nb.homeX, nb.homeY)) { idxA = singleIndices[b]; idxB = singleIndices[a]; break; }
+                }
+            }
+            if (idxA >= 0 && idxB >= 0) {
+                NPC& host = gs.npcs[idxA];
+                NPC& joiner = gs.npcs[idxB];
+                int oldFamId = joiner.familyId;
+                FamilyAccount* oldFa = FindFamilyAccount(gs, oldFamId);
+                FamilyAccount* hostFa = FindFamilyAccount(gs, host.familyId);
+                if (oldFa && hostFa && oldFamId != host.familyId) {
+                    hostFa->gold += oldFa->gold;
+                    oldFa->gold = 0.0f;
+                }
+                joiner.familyId = host.familyId;
+                joiner.familyName = host.familyName;
+                joiner.homeX = host.homeX;
+                joiner.homeY = host.homeY;
+                ChangeOpinion(host, joiner.name, 45);
+                ChangeOpinion(joiner, host.name, 45);
+                host.mood = fminf(100.0f, host.mood + 15.0f);
+                joiner.mood = fminf(100.0f, joiner.mood + 15.0f);
+                gs.totalMarriages++;
+                std::string mMsg = (GetLanguage() == LANG_KO)
+                    ? ("혼인 성사! " + host.name + " & " + joiner.name + " → " + host.familyName + " 가문 합가")
+                    : ("Marriage! " + host.name + " & " + joiner.name + " united in the " + host.familyName + " family");
+                ShowBanner(gs, mMsg, COLOR_GOLD, 3.2f);
+                AddChronicleEntry(gs, 0, mMsg, host.homeX, host.homeY);
+                SpawnLevelUpBurst(gs, host.gridPos);
+            }
+        }
+    }
+
+    // 3. Family Natural Births (4-Condition Transparent Gauge)
+    SyncFamilyAccountsFromNpcs(gs);
+    int maxNpcs = GetTerritoryMaxNpcs(gs);
+    for (size_t fi = 0; fi < gs.families.size(); ++fi) {
+        int famId = gs.families[fi].familyId;
+        FamilyBirthStatus st = EvaluateFamilyBirthStatus(gs, famId);
+        if (st.totalMembers <= 0) {
+            gs.families[fi].birthProgress = 0.0f;
+            continue;
+        }
+        if (st.canProgress && (int)gs.npcs.size() < maxNpcs) {
+            gs.families[fi].birthProgress += st.dailyRate;
+            if (gs.families[fi].birthProgress >= 100.0f) {
+                gs.families[fi].birthProgress = 0.0f;
+                gs.families[fi].birthsCount++;
+                gs.totalBirths++;
+
+                // Inherit 50% of highest parent mastery & positive personal trait hint
+                int maxParentWork = 0;
+                PersonalTrait parentTraitHint = PTRAIT_NONE;
+                for (const auto& p : gs.npcs) {
+                    if (!p.isAdventurer && !p.isLord && p.familyId == famId) {
+                        if (p.familyWorkDone > maxParentWork) maxParentWork = p.familyWorkDone;
+                        if (parentTraitHint == PTRAIT_NONE && IsPersonalTraitPositive(p.personalTrait)) {
+                            parentTraitHint = p.personalTrait;
+                        }
+                    }
+                }
+                NPC child = SpawnCitizen(gs, st.homeX, st.homeY, famId, gs.families[fi].surname, false);
+                child.ageDays = 0.0f;
+                child.ageStage = AGE_CHILD;
+                child.homeX = st.homeX;
+                child.homeY = st.homeY;
+                child.familyWorkDone = maxParentWork / 2;
+                child.mood = 95.0f;
+                child.stress = 0.0f;
+                EnsureNpcPersonalTrait(child, parentTraitHint);
+                child.health = GetAdventurerMaxHp(child);
+
+                if (gs.birthSubsidyEnabled && gs.gold >= sc.birthSubsidyCost) {
+                    gs.gold -= sc.birthSubsidyCost;
+                    gs.econ.dailyWagesPaid += sc.birthSubsidyCost;
+                    gs.families[fi].gold += (float)sc.birthSubsidyCost;
+                }
+                gs.npcs.push_back(child);
+
+                Vector2 hPos = GetIsometricPos((float)st.homeX, (float)st.homeY);
+                SpawnLevelUpBurst(gs, Vector2{ (float)st.homeX, (float)st.homeY });
+                gs.floatTexts.push_back(FloatingText{ TR("새 생명 탄생!", "New Child Born!"), hPos, 3.0f, COLOR_GOLD });
+                std::string bMsg = (GetLanguage() == LANG_KO)
+                    ? ("새 생명 탄생! " + gs.families[fi].surname + " 가문에 자녀 " + child.name + "이(가) 태어났습니다!")
+                    : ("NEW BIRTH! " + child.name + " was born into the " + gs.families[fi].surname + " family!");
+                ShowBanner(gs, bMsg, COLOR_GOLD, 3.5f);
+                AddChronicleEntry(gs, 0, bMsg, st.homeX, st.homeY);
+            }
+        } else if (!st.condSurvivalOk) {
+            gs.families[fi].birthProgress = fmaxf(0.0f, gs.families[fi].birthProgress - 10.0f);
+        }
+    }
+
+    // 4. Emigration Safety Net (2-day warning -> Day 3 departure)
+    AttractionBreakdown ab = ComputeSettlementAttraction(gs);
+    if (ab.total < 25 && ab.avgCivMood < 30.0f && GetCivilianCount(gs) > 2) {
+        gs.emigrationWarningDays++;
+        if (gs.emigrationWarningDays == 2) {
+            ShowBanner(gs, TR("[이탈 경고] 정착 매력도와 민심이 위기입니다! 내일 주민이 영지를 떠납니다.",
+                              "[EMIGRATION WARNING] Attraction & Mood critical! A citizen will leave tomorrow!"),
+                       COLOR_HEALTH, 4.5f);
+        } else if (gs.emigrationWarningDays >= 3) {
+            int leaveIdx = -1;
+            float lowestMood = 999.0f;
+            for (int i = 0; i < (int)gs.npcs.size(); ++i) {
+                const NPC& n = gs.npcs[i];
+                if (n.isAdventurer || n.isLord || n.isGuard || n.isMilitia || n.ageStage == AGE_CHILD) continue;
+                if (n.mood < lowestMood) {
+                    lowestMood = n.mood;
+                    leaveIdx = i;
+                }
+            }
+            if (leaveIdx >= 0) {
+                NPC departing = gs.npcs[leaveIdx];
+                if (departing.weaponTier >= 1 && departing.namedTrait > 0) {
+                    RecoverNamedWeaponToVault(gs, gs.npcs[leaveIdx]);
+                }
+                gs.npcs.erase(gs.npcs.begin() + leaveIdx);
+                gs.totalEmigrants++;
+                gs.emigrationWarningDays = 1; // Require another warning day before next departure
+                std::string eMsg = (GetLanguage() == LANG_KO)
+                    ? ("주민 이탈: 민심 악화로 " + departing.name + " (" + departing.familyName + ")이(가) 영지를 떠났습니다.")
+                    : ("EMIGRATION: " + departing.name + " (" + departing.familyName + ") left due to poor conditions.");
+                ShowBanner(gs, eMsg, COLOR_HEALTH, 4.0f);
+                AddChronicleEntry(gs, 0, eMsg, 20, 26);
+            }
+        }
+    } else {
+        gs.emigrationWarningDays = 0;
+    }
+
+    SyncFamilyAccountsFromNpcs(gs);
+}
+
+// ============================================================================
+// M6-2: EXTENSIBLE BUILDING METADATA, 12 TRAITS, STRESS, DISEASE/INFIRMARY & 4 FESTIVALS
+// ============================================================================
+Color GetBuildingColorSafe(BuildingType bt) {
+    if (bt == INFIRMARY) return Color{ 118, 178, 146, 255 };
+    return GetBuildingBaseColor(bt);
+}
+
+float GetBuildingHeightSafe(BuildingType bt) {
+    if (bt == INFIRMARY) return GetConfig().buildings.infirmary.height;
+    return GetBuildingHeight(bt);
+}
+
+const char* GetBuildingNameSafe(BuildingType bt) {
+    if (bt == INFIRMARY) return TR("의무소", "Infirmary");
+    return GetBuildingName(bt);
+}
+
+int GetBuildingCostSafe(BuildingType bt) {
+    if (bt == INFIRMARY) return GetConfig().buildings.infirmary.cost;
+    return GetBuildingCost(bt);
+}
+
+PersonalTrait RollPersonalTrait(int seedHint) {
+    int r = (seedHint > 0) ? (1 + (seedHint % ((int)PTRAIT_COUNT - 1)))
+                           : GetRandomValue(1, (int)PTRAIT_COUNT - 1);
+    return (PersonalTrait)std::max(1, std::min((int)PTRAIT_COUNT - 1, r));
+}
+
+void EnsureNpcPersonalTrait(NPC& npc, PersonalTrait parentHint) {
+    if (npc.isLord) return;
+    if (npc.personalTrait != PTRAIT_NONE) return;
+    if (parentHint != PTRAIT_NONE && IsPersonalTraitPositive(parentHint) && GetRandomValue(0, 1) == 0) {
+        npc.personalTrait = parentHint;
+    } else {
+        npc.personalTrait = RollPersonalTrait(0);
+    }
+}
+
+const char* GetPersonalTraitName(PersonalTrait t) {
+    switch (t) {
+        case PTRAIT_DILIGENT:    return TR("근면함", "Diligent");
+        case PTRAIT_LAZY:        return TR("게으름", "Lazy");
+        case PTRAIT_FRUGAL:      return TR("검소함", "Frugal");
+        case PTRAIT_GLUTTON:     return TR("대식가", "Glutton");
+        case PTRAIT_STURDY:      return TR("강건함", "Sturdy");
+        case PTRAIT_FRAIL:       return TR("병약함", "Frail");
+        case PTRAIT_OPTIMIST:    return TR("낙천가", "Optimist");
+        case PTRAIT_MELANCHOLIC: return TR("우울함", "Melancholic");
+        case PTRAIT_BRAVE:       return TR("용감함", "Brave");
+        case PTRAIT_TIMID:       return TR("겁쟁이", "Timid");
+        case PTRAIT_SOCIABLE:    return TR("사교적", "Sociable");
+        case PTRAIT_BOOKWORM:    return TR("학구적", "Scholarly");
+        default:                 return TR("평범함", "Ordinary");
+    }
+}
+
+const char* GetPersonalTraitDesc(PersonalTrait t) {
+    switch (t) {
+        case PTRAIT_DILIGENT:    return TR("작업 +15% · 스트레스 +10%", "Work +15% · Stress +10%");
+        case PTRAIT_LAZY:        return TR("작업 -15% · 스트레스 회복 +25%", "Work -15% · Stress Recov +25%");
+        case PTRAIT_FRUGAL:      return TR("식량·체온 소모 -15% · 기분 +4", "Food/Chill -15% · Mood +4");
+        case PTRAIT_GLUTTON:     return TR("식량 +25% · 체력 +15 · 한기 -10%", "Food +25% · HP +15 · Cold -10%");
+        case PTRAIT_STURDY:      return TR("질병·동상 저항 50% · 체력 +15", "Illness/Frost -50% · HP +15");
+        case PTRAIT_FRAIL:       return TR("질병 위험 +40% · 제작 숙련 +25%", "Illness +40% · Craft Mastery +25%");
+        case PTRAIT_OPTIMIST:    return TR("기분 +12 · 스트레스 -25%", "Mood +12 · Stress Gain -25%");
+        case PTRAIT_MELANCHOLIC: return TR("기분 -8 · 스트레스 +25% · 축제 2배", "Mood -8 · Stress +25% · 2x Fest");
+        case PTRAIT_BRAVE:       return TR("전투 공격 +15% · 사기 감소 -30%", "ATK +15% · Morale Drain -30%");
+        case PTRAIT_TIMID:       return TR("도주 속도 +15% · 사기 감소 +30%", "Flee +15% · Morale Drain +30%");
+        case PTRAIT_SOCIABLE:    return TR("주변 기분 +4 · 교류·혼인 활발", "Nearby Mood +4 · Social");
+        case PTRAIT_BOOKWORM:    return TR("숙련 1.5배 · 대장간 효율 +20%", "1.5x Mastery · Smith +20%");
+        default:                 return TR("특이 성향 없음", "No special quirk");
+    }
+}
+
+bool IsPersonalTraitPositive(PersonalTrait t) {
+    switch (t) {
+        case PTRAIT_DILIGENT:
+        case PTRAIT_FRUGAL:
+        case PTRAIT_STURDY:
+        case PTRAIT_OPTIMIST:
+        case PTRAIT_BRAVE:
+        case PTRAIT_SOCIABLE:
+        case PTRAIT_BOOKWORM:
+            return true;
+        default:
+            return false;
+    }
+}
+
+float GetTraitWorkSpeedMult(PersonalTrait t, bool isCraft) {
+    if (t == PTRAIT_DILIGENT) return 1.15f;
+    if (t == PTRAIT_LAZY) return 0.85f;
+    if (t == PTRAIT_BOOKWORM && isCraft) return 1.20f;
+    return 1.00f;
+}
+
+float GetTraitFoodDrainMult(PersonalTrait t) {
+    if (t == PTRAIT_FRUGAL) return 0.85f;
+    if (t == PTRAIT_GLUTTON) return 1.25f;
+    return 1.00f;
+}
+
+float GetTraitStressGainMult(PersonalTrait t) {
+    if (t == PTRAIT_OPTIMIST) return 0.75f;
+    if (t == PTRAIT_DILIGENT) return 1.10f;
+    if (t == PTRAIT_MELANCHOLIC) return 1.25f;
+    return 1.00f;
+}
+
+float GetTraitIllnessRiskMult(PersonalTrait t) {
+    if (t == PTRAIT_STURDY) return 0.50f;
+    if (t == PTRAIT_FRAIL) return 1.40f;
+    return 1.00f;
+}
+
+float GetTraitMoodOffset(PersonalTrait t) {
+    if (t == PTRAIT_OPTIMIST) return 12.0f;
+    if (t == PTRAIT_FRUGAL) return 4.0f;
+    if (t == PTRAIT_MELANCHOLIC) return -8.0f;
+    return 0.0f;
+}
+
+float GetTraitCombatAtkMult(PersonalTrait t) {
+    return (t == PTRAIT_BRAVE) ? 1.15f : 1.00f;
+}
+
+float GetTraitMoraleDrainMult(PersonalTrait t) {
+    if (t == PTRAIT_BRAVE) return 0.70f;
+    if (t == PTRAIT_TIMID) return 1.30f;
+    return 1.00f;
+}
+
+const char* GetIllnessName(IllnessType il) {
+    switch (il) {
+        case ILLNESS_COLD:         return TR("동계 감기", "Winter Chill");
+        case ILLNESS_FEVER:        return TR("열병", "Marsh Fever");
+        case ILLNESS_WOUND_INFECT: return TR("전상 감염", "Infected Wound");
+        default:                   return TR("건강", "Healthy");
+    }
+}
+
+const char* GetIllnessEffectDesc(IllnessType il) {
+    switch (il) {
+        case ILLNESS_COLD:         return TR("작업 -25% · 이동 -15% · 약한 전염성", "Work -25% · Move -15% · Mild contagion");
+        case ILLNESS_FEVER:        return TR("작업 -35% · 체력 -3/일 · 전염성 높음", "Work -35% · -3 HP/d · Contagious");
+        case ILLNESS_WOUND_INFECT: return TR("작업 -30% · 체력 -5/일 · 의무소 치료 필요", "Work -30% · -5 HP/d · Needs Infirmary");
+        default:                   return TR("질병 없음", "No illness");
+    }
+}
+
+bool HasActiveInfirmary(const GameState& gs) {
+    for (int y = 0; y < GRID_SIZE; ++y) {
+        for (int x = 0; x < GRID_SIZE; ++x) {
+            if (!gs.grid[y][x].isRuined && gs.grid[y][x].type == INFIRMARY) return true;
+        }
+    }
+    return false;
+}
+
+int CountSickCitizens(const GameState& gs) {
+    int cnt = 0;
+    for (const auto& n : gs.npcs) {
+        if (!n.isLord && n.health > 0.0f && n.illness != ILLNESS_NONE) cnt++;
+    }
+    return cnt;
+}
+
+int CountInfirmaryPatients(const GameState& gs, int ix, int iy) {
+    int cnt = 0;
+    for (const auto& n : gs.npcs) {
+        if (n.headingToInfirmary && n.infirmaryTargetX == ix && n.infirmaryTargetY == iy) cnt++;
+    }
+    return cnt;
+}
+
+bool CureNpcIllness(GameState& gs, NPC& npc, bool atInfirmary) {
+    bool wasSickOrHurt = (npc.illness != ILLNESS_NONE || npc.hasFrostbite || npc.health < GetAdventurerMaxHp(npc) * 0.85f);
+    npc.illness = ILLNESS_NONE;
+    npc.illnessDays = 0;
+    npc.hasFrostbite = false;
+    npc.health = fminf(GetAdventurerMaxHp(npc), npc.health + (atInfirmary ? 45.0f : 25.0f));
+    npc.stress = fmaxf(0.0f, npc.stress - (atInfirmary ? 25.0f : 10.0f));
+    npc.mood = fminf(100.0f, npc.mood + 10.0f);
+    if (atInfirmary && wasSickOrHurt) {
+        gs.totalPatientsCured++;
+        TriggerNpcEmote(npc, 9, 2.2f);
+        SpawnImpactSparks(gs, npc.gridPos, COLOR_SURPLUS, 8, 2);
+        PlayWorldSfx(SFX_HEAL, npc.gridPos, 0.75f);
+        gs.floatTexts.push_back(FloatingText{
+            TR("의무소 완치!", "Infirmary Cured!"),
+            GetIsometricPos(npc.gridPos.x, npc.gridPos.y), 2.2f, COLOR_SURPLUS
+        });
+    }
+    return wasSickOrHurt;
+}
+
+bool TriggerEmergencySanitation(GameState& gs) {
+    const SimulationConfig& sc = GetConfig().sim;
+    if (gs.sanitationDays > 0) {
+        ShowBanner(gs, TR("이미 긴급 방역이 시행 중입니다.", "Emergency Sanitation is already active."), COLOR_SURPLUS, 2.0f);
+        return false;
+    }
+    if (gs.gold < sc.sanitationCostGold) {
+        std::string err = (GetLanguage() == LANG_KO)
+            ? ("금고 부족: 긴급 방역에 " + std::to_string(sc.sanitationCostGold) + "g가 필요합니다.")
+            : ("Need " + std::to_string(sc.sanitationCostGold) + "g for Emergency Sanitation.");
+        ShowBanner(gs, err, COLOR_HEALTH, 2.4f);
+        return false;
+    }
+    gs.gold -= sc.sanitationCostGold;
+    gs.econ.dailyUpkeep += sc.sanitationCostGold;
+    gs.sanitationDays = 3;
+    int treated = 0;
+    for (auto& n : gs.npcs) {
+        if (n.isLord || n.health <= 0.0f) continue;
+        n.stress = fmaxf(0.0f, n.stress - 10.0f);
+        if (n.illness != ILLNESS_NONE) {
+            n.illnessDays += 2;
+            treated++;
+        }
+    }
+    PlayUiSfx(SFX_HEAL, 0.85f);
+    std::string msg = (GetLanguage() == LANG_KO)
+        ? ("긴급 방역 실시! (3일간 전염률 -80% · 환자 " + std::to_string(treated) + "명 증상 완화)")
+        : ("Emergency Sanitation active! (3d -80% contagion · " + std::to_string(treated) + " eased)");
+    ShowBanner(gs, msg, COLOR_SURPLUS, 3.2f);
+    AddChronicleEntry(gs, 0, msg, 20, 20);
+    return true;
+}
+
+FestivalType GetCurrentSeasonFestival(Season s) {
+    switch (s) {
+        case SPRING: return FESTIVAL_SPRING_SOWING;
+        case SUMMER: return FESTIVAL_SUMMER_TOURNEY;
+        case AUTUMN: return FESTIVAL_AUTUMN_HARVEST;
+        case WINTER: return FESTIVAL_WINTER_SOLSTICE;
+        default:     return FESTIVAL_SPRING_SOWING;
+    }
+}
+
+const char* GetFestivalName(FestivalType f) {
+    switch (f) {
+        case FESTIVAL_SPRING_SOWING:   return TR("봄 파종제", "Spring Planting Feast");
+        case FESTIVAL_SUMMER_TOURNEY:  return TR("여름 검술제", "Summer Tourney");
+        case FESTIVAL_AUTUMN_HARVEST:  return TR("가을 수확제", "Autumn Harvest Feast");
+        case FESTIVAL_WINTER_SOLSTICE: return TR("겨울 동지 불꽃제", "Winter Solstice Vigil");
+        default:                       return TR("없음", "None");
+    }
+}
+
+const char* GetFestivalDesc(FestivalType f) {
+    switch (f) {
+        case FESTIVAL_SPRING_SOWING:   return TR("2일간 작물 성장 +40% · 출산 속도 +35% · 스트레스 대폭 해소", "2d: Crops +40% · Births +35% · Stress relief");
+        case FESTIVAL_SUMMER_TOURNEY:  return TR("2일간 모험가 유입 2배 · 명성 +20 · 전투 XP +40%", "2d: 2x Hero arrival · +20 Renown · +40% XP");
+        case FESTIVAL_AUTUMN_HARVEST:  return TR("2일간 세수 +25% · 매력도 +20 · 소요 -15", "2d: Tax +25% · Attraction +20 · Unrest -15");
+        case FESTIVAL_WINTER_SOLSTICE: return TR("2일간 한기 -40% · 동상/감기 치유 · 사기 +20", "2d: Chill -40% · Clears Cold/Frost · Morale +20");
+        default:                       return "";
+    }
+}
+
+bool CanHostSeasonalFestival(const GameState& gs, std::string* outReason) {
+    const SimulationConfig& sc = GetConfig().sim;
+    if (gs.festivalDaysLeft > 0) {
+        if (outReason) *outReason = TR("축제가 이미 진행 중입니다.", "Festival already in progress.");
+        return false;
+    }
+    if (gs.festivalCooldownDays > 0) {
+        if (outReason) {
+            *outReason = (GetLanguage() == LANG_KO)
+                ? ("재개최 대기 (" + std::to_string(gs.festivalCooldownDays) + "일 남음)")
+                : ("Cooldown (" + std::to_string(gs.festivalCooldownDays) + "d left)");
+        }
+        return false;
+    }
+    if (gs.gold < sc.festivalCostGold) {
+        if (outReason) {
+            *outReason = (GetLanguage() == LANG_KO)
+                ? ("골드 부족 (" + std::to_string(sc.festivalCostGold) + "g 필요)")
+                : ("Need " + std::to_string(sc.festivalCostGold) + "g");
+        }
+        return false;
+    }
+    if ((gs.townMeat + gs.townPlant) < sc.festivalCostFood) {
+        if (outReason) {
+            *outReason = (GetLanguage() == LANG_KO)
+                ? ("식량 부족 (" + std::to_string(sc.festivalCostFood) + " 필요)")
+                : ("Need " + std::to_string(sc.festivalCostFood) + " food");
+        }
+        return false;
+    }
+    return true;
+}
+
+bool HostSeasonalFestival(GameState& gs) {
+    std::string reason;
+    if (!CanHostSeasonalFestival(gs, &reason)) {
+        ShowBanner(gs, reason, COLOR_HEALTH, 2.4f);
+        return false;
+    }
+    const SimulationConfig& sc = GetConfig().sim;
+    gs.gold -= sc.festivalCostGold;
+    gs.econ.dailyUpkeep += sc.festivalCostGold;
+    int foodNeed = sc.festivalCostFood;
+    int takePlant = std::min(gs.townPlant, foodNeed);
+    gs.townPlant -= takePlant;
+    foodNeed -= takePlant;
+    if (foodNeed > 0) gs.townMeat = std::max(0, gs.townMeat - foodNeed);
+
+    FestivalType ft = GetCurrentSeasonFestival(gs.currentSeason);
+    gs.activeFestival = ft;
+    gs.festivalDaysLeft = std::max(1, sc.festivalDurationDays);
+    gs.festivalCooldownDays = 6;
+    gs.totalFestivalsHeld++;
+
+    for (auto& n : gs.npcs) {
+        if (n.health <= 0.0f) continue;
+        float moodGain = (ft == FESTIVAL_AUTUMN_HARVEST) ? 25.0f : 20.0f;
+        float stressDrop = (ft == FESTIVAL_AUTUMN_HARVEST) ? 40.0f : 35.0f;
+        if (n.personalTrait == PTRAIT_MELANCHOLIC) stressDrop *= 1.8f;
+        n.mood = fminf(100.0f, n.mood + moodGain);
+        n.stress = fmaxf(0.0f, n.stress - stressDrop);
+        if (ft == FESTIVAL_WINTER_SOLSTICE) {
+            n.warmth = fminf(100.0f, n.warmth + 25.0f);
+            n.hasFrostbite = false;
+            n.morale = fminf(100.0f, n.morale + 20.0f);
+            if (n.illness == ILLNESS_COLD) {
+                n.illness = ILLNESS_NONE;
+                n.illnessDays = 0;
+            }
+        }
+        TriggerNpcEmote(n, 7, 3.0f);
+    }
+
+    if (ft == FESTIVAL_SUMMER_TOURNEY) {
+        AddGuildReputation(gs, 20);
+    } else if (ft == FESTIVAL_AUTUMN_HARVEST) {
+        gs.settlementUnrest = fmaxf(0.0f, gs.settlementUnrest - 15.0f);
+    }
+
+    SpawnLevelUpBurst(gs, Vector2{ 20.0f, 20.0f });
+    SpawnWorldEffect(gs, Vector2{ 20.0f, 20.0f }, 6.0f, COLOR_GOLD, 1, 1.0f);
+    PlayUiSfx(SFX_LEVELUP, 0.90f);
+    PlayWorldSfx(SFX_CHEER, Vector2{ 20.0f, 20.0f }, 0.85f);
+
+    std::string msg = (GetLanguage() == LANG_KO)
+        ? (std::string("마을 축제 개막! [") + GetFestivalName(ft) + "] — " + GetFestivalDesc(ft))
+        : (std::string("VILLAGE FESTIVAL! [") + GetFestivalName(ft) + "] — " + GetFestivalDesc(ft));
+    ShowBanner(gs, msg, COLOR_GOLD, 4.2f);
+    AddChronicleEntry(gs, 0, msg, 20, 20);
+    return true;
+}
+
+void ProcessDailyHealthStressAndFestivals(GameState& gs) {
+    if (gs.sanitationDays > 0) gs.sanitationDays--;
+    if (gs.festivalCooldownDays > 0) gs.festivalCooldownDays--;
+    if (gs.festivalDaysLeft > 0) {
+        gs.festivalDaysLeft--;
+        if (gs.festivalDaysLeft == 0) {
+            gs.activeFestival = FESTIVAL_NONE;
+        }
+    }
+
+    bool hasInf = HasActiveInfirmary(gs);
+    bool hasCleric = false;
+    for (const auto& n : gs.npcs) {
+        if (n.isAdventurer && n.advClass == ADV_CLERIC && n.health > 0.0f) { hasCleric = true; break; }
+    }
+    int effTax = GetEffectiveTaxRatePct(gs);
+    bool winterSolstice = (gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_WINTER_SOLSTICE);
+    float hygieneMult = (hasInf ? 0.40f : 1.0f) * (gs.sanitationDays > 0 ? 0.20f : 1.0f);
+
+    // 1. Daily Stress Update & Existing Illness Wear/Recovery
+    std::vector<int> contagiousIndices;
+    for (size_t i = 0; i < gs.npcs.size(); ++i) {
+        NPC& n = gs.npcs[i];
+        if (n.isLord || n.health <= 0.0f) continue;
+        EnsureNpcPersonalTrait(n);
+
+        if (!n.isAdventurer) {
+            float stressGain = 0.0f;
+            float stressDrop = 4.0f;
+            if (effTax >= 130) stressGain += 6.0f;
+            if (n.mood < 40.0f) stressGain += 8.0f;
+            if (gs.currentWeather == WEATHER_BLIZZARD || gs.invasionActive) stressGain += 6.0f;
+            if (n.hasFrostbite) stressGain += 7.0f;
+            if (n.illness != ILLNESS_NONE) stressGain += 8.0f;
+
+            if (n.homeX >= 0 && n.homeY >= 0 && gs.grid[n.homeY][n.homeX].type == PEASANT_HUT && gs.grid[n.homeY][n.homeX].level >= 2) {
+                stressDrop += 4.0f;
+            }
+            if (hasInf) stressDrop += 3.0f;
+            if (gs.festivalDaysLeft > 0) stressDrop += 15.0f;
+            if (n.personalTrait == PTRAIT_LAZY) stressDrop *= 1.25f;
+
+            stressGain *= GetTraitStressGainMult(n.personalTrait);
+            n.stress = fmaxf(0.0f, fminf(100.0f, n.stress + stressGain - stressDrop));
+            if (n.stress >= 92.0f) {
+                gs.settlementUnrest = fminf(100.0f, gs.settlementUnrest + 2.5f);
+                n.mood = fmaxf(0.0f, n.mood - 6.0f);
+            }
+        }
+
+        if (n.illness != ILLNESS_NONE) {
+            n.illnessDays++;
+            if (n.illness == ILLNESS_FEVER) {
+                n.health = fmaxf(15.0f, n.health - 3.0f);
+                contagiousIndices.push_back((int)i);
+            } else if (n.illness == ILLNESS_WOUND_INFECT) {
+                n.health = fmaxf(15.0f, n.health - 5.0f);
+            } else if (n.illness == ILLNESS_COLD) {
+                contagiousIndices.push_back((int)i);
+            }
+            int recoverThreshold = (n.illness == ILLNESS_COLD) ? 4 : (n.illness == ILLNESS_FEVER ? 5 : 6);
+            if (hasInf) recoverThreshold = std::max(2, recoverThreshold - 1);
+            if (gs.sanitationDays > 0) recoverThreshold = std::max(1, recoverThreshold - 1);
+            if (n.illnessDays >= recoverThreshold) {
+                CureNpcIllness(gs, n, false);
+            }
+        }
+    }
+
+    // 2. Contagion Spread (capped to 1 transmission per carrier/day)
+    for (int srcIdx : contagiousIndices) {
+        const NPC& src = gs.npcs[srcIdx];
+        if (src.illness != ILLNESS_COLD && src.illness != ILLNESS_FEVER) continue;
+        float baseChance = (src.illness == ILLNESS_FEVER) ? 18.0f : 12.0f;
+        for (size_t j = 0; j < gs.npcs.size(); ++j) {
+            if ((int)j == srcIdx) continue;
+            NPC& dst = gs.npcs[j];
+            if (dst.isLord || dst.health <= 0.0f || dst.illness != ILLNESS_NONE) continue;
+            bool sameHome = (src.homeX >= 0 && src.homeX == dst.homeX && src.homeY == dst.homeY);
+            bool nearTile = (GridDist(src.gridPos.x, src.gridPos.y, dst.gridPos.x, dst.gridPos.y) <= 2.5f);
+            if (!sameHome && !nearTile) continue;
+            int chance = (int)roundf(baseChance * hygieneMult * GetTraitIllnessRiskMult(dst.personalTrait));
+            if (chance > 0 && GetRandomValue(1, 100) <= chance) {
+                dst.illness = src.illness;
+                dst.illnessDays = 0;
+                gs.floatTexts.push_back(FloatingText{
+                    std::string(TR("전염: ", "Caught ")) + GetIllnessName(dst.illness),
+                    GetIsometricPos(dst.gridPos.x, dst.gridPos.y), 2.4f, COLOR_HEALTH
+                });
+                break;
+            }
+        }
+    }
+
+    // 3. Spontaneous New Illness Triggers
+    for (auto& n : gs.npcs) {
+        if (n.isLord || n.health <= 0.0f || n.illness != ILLNESS_NONE) continue;
+        float riskMult = GetTraitIllnessRiskMult(n.personalTrait) * (hasInf ? 0.50f : 1.0f) * (gs.sanitationDays > 0 ? 0.20f : 1.0f);
+        if (!winterSolstice && (n.hasFrostbite || (gs.currentSeason == WINTER && n.warmth < 35.0f))) {
+            int ch = (int)roundf(14.0f * riskMult);
+            if (ch > 0 && GetRandomValue(1, 100) <= ch) {
+                n.illness = ILLNESS_COLD;
+                n.illnessDays = 0;
+                gs.floatTexts.push_back(FloatingText{ TR("질병: 동계 감기!", "Sick: Winter Chill!"),
+                                                      GetIsometricPos(n.gridPos.x, n.gridPos.y), 2.4f, COLOR_WARMTH });
+                continue;
+            }
+        }
+        if (gs.currentBiome == BIOME_MARSH || gs.currentWeather == WEATHER_MIASMA || n.stress >= 75.0f) {
+            int ch = (int)roundf(10.0f * riskMult);
+            if (ch > 0 && GetRandomValue(1, 100) <= ch) {
+                n.illness = ILLNESS_FEVER;
+                n.illnessDays = 0;
+                gs.floatTexts.push_back(FloatingText{ TR("질병: 열병!", "Sick: Fever!"),
+                                                      GetIsometricPos(n.gridPos.x, n.gridPos.y), 2.4f, COLOR_HEALTH });
+                continue;
+            }
+        }
+        if (n.health < 55.0f && !n.isSleeping) {
+            int ch = (int)roundf(12.0f * riskMult * (hasCleric ? 0.50f : 1.0f));
+            if (ch > 0 && GetRandomValue(1, 100) <= ch) {
+                n.illness = ILLNESS_WOUND_INFECT;
+                n.illnessDays = 0;
+                gs.floatTexts.push_back(FloatingText{ TR("질병: 전상 감염!", "Sick: Infected Wound!"),
+                                                      GetIsometricPos(n.gridPos.x, n.gridPos.y), 2.4f, COLOR_HEALTH });
+            }
+        }
+    }
 }
 

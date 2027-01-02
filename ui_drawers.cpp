@@ -22,6 +22,19 @@ static const int PANEL_H = UI_PANEL_H;
 static const Color COL_HAIRLINE     = UI_COL_HAIRLINE;
 static const Color COL_HAIRLINE_HOV = UI_COL_HAIRLINE_HOV;
 
+static void DrawCheckTag(float x, float y, bool ok, const char* lbl, float fontSize) {
+    Color col = ok ? GetSemanticGoodColor() : GetSemanticBadColor();
+    float cy = y + fontSize * 0.56f;
+    if (ok) {
+        DrawLineEx(Vector2{ x + 1.0f, cy - 0.5f }, Vector2{ x + 3.6f, cy + 2.4f }, 1.6f, col);
+        DrawLineEx(Vector2{ x + 3.6f, cy + 2.4f }, Vector2{ x + 8.4f, cy - 3.4f }, 1.6f, col);
+    } else {
+        DrawLineEx(Vector2{ x + 1.5f, cy - 3.0f }, Vector2{ x + 7.5f, cy + 3.0f }, 1.6f, col);
+        DrawLineEx(Vector2{ x + 7.5f, cy - 3.0f }, Vector2{ x + 1.5f, cy + 3.0f }, 1.6f, col);
+    }
+    DrawTextUI(lbl, x + 12.0f, y, fontSize, col);
+}
+
 static const char* GetMonsterName(MonsterType mt) {
     switch (mt) {
         case SLIME:        return TR("슬라임", "Slime");
@@ -540,6 +553,10 @@ void HandleDrawerInteractions(GameState& gs, UIState& ui, Vector2 mousePos) {
             if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 18, (float)PANEL_Y + 462, 232.0f, 36.0f })) {
                 gs.bereavementPension = !gs.bereavementPension; PlayUiSfx(SFX_UI_CLICK);
             }
+        } else if (b.type == INFIRMARY) {
+            if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 18, (float)PANEL_Y + 462, 232.0f, 36.0f })) {
+                TriggerEmergencySanitation(gs);
+            }
         } else if (b.type == NONE && IsWithinSafeTerritory(ui.selectedTileX, ui.selectedTileY, gs.territoryLevel) &&
             CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 18, (float)PANEL_Y + 462, 196.0f, 36.0f })) {
             ClearInspectSelection(ui);
@@ -611,6 +628,57 @@ void HandleDrawerInteractions(GameState& gs, UIState& ui, Vector2 mousePos) {
                 }
             }
         }
+    } else if (ui.activePanel == PANEL_POPULATION) {
+        if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 18, (float)PANEL_Y + 48, 182.0f, 26.0f })) {
+            ui.popTab = 0; PlayUiSfx(SFX_UI_CLICK, 0.75f);
+        } else if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 208, (float)PANEL_Y + 48, 182.0f, 26.0f })) {
+            ui.popTab = 1; PlayUiSfx(SFX_UI_CLICK, 0.75f);
+        } else if (ui.popTab == 0) {
+            if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 18, (float)PANEL_Y + 274, 182.0f, 34.0f })) {
+                ActivateSettlerCharter(gs);
+            } else if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 208, (float)PANEL_Y + 274, 182.0f, 34.0f })) {
+                ToggleBirthSubsidy(gs);
+                PlayUiSfx(SFX_UI_CLICK);
+            } else if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 18, (float)PANEL_Y + 314, 182.0f, 34.0f })) {
+                HostSeasonalFestival(gs);
+            } else if (CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 208, (float)PANEL_Y + 314, 182.0f, 34.0f })) {
+                TriggerEmergencySanitation(gs);
+            }
+        } else {
+            // Collect living families for pagination and click-to-inspect hut
+            std::vector<int> liveFamIds;
+            for (const auto& fa : gs.families) {
+                FamilyBirthStatus st = EvaluateFamilyBirthStatus(gs, fa.familyId);
+                if (st.totalMembers > 0) liveFamIds.push_back(fa.familyId);
+            }
+            int totalPages = std::max(1, ((int)liveFamIds.size() + 3) / 4);
+            ui.popFamilyPage = std::max(0, std::min(totalPages - 1, ui.popFamilyPage));
+            if (totalPages > 1 && CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 336, (float)PANEL_Y + 130, 24.0f, 22.0f })) {
+                ui.popFamilyPage = (ui.popFamilyPage - 1 + totalPages) % totalPages;
+                PlayUiSfx(SFX_UI_CLICK, 0.75f);
+                return;
+            }
+            if (totalPages > 1 && CheckCollisionPointRec(mousePos, Rectangle{ (float)PANEL_X + 366, (float)PANEL_Y + 130, 24.0f, 22.0f })) {
+                ui.popFamilyPage = (ui.popFamilyPage + 1) % totalPages;
+                PlayUiSfx(SFX_UI_CLICK, 0.75f);
+                return;
+            }
+            int startIdx = ui.popFamilyPage * 4;
+            for (int r = 0; r < 4 && (startIdx + r) < (int)liveFamIds.size(); ++r) {
+                Rectangle cardR = { (float)PANEL_X + 18, (float)PANEL_Y + 158.0f + r * 86.0f, 372.0f, 80.0f };
+                if (CheckCollisionPointRec(mousePos, cardR)) {
+                    FamilyBirthStatus st = EvaluateFamilyBirthStatus(gs, liveFamIds[startIdx + r]);
+                    if (st.homeX >= 0 && st.homeY >= 0) {
+                        ui.selectedTileX = st.homeX;
+                        ui.selectedTileY = st.homeY;
+                        ui.activePanel = PANEL_HOUSE;
+                        ui.minimapJumpTarget = Vector2{ (float)st.homeX, (float)st.homeY };
+                        PlayUiSfx(SFX_UI_CLICK, 0.8f);
+                    }
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -654,9 +722,11 @@ static void DrawNpcDrawer(const GameState& gs, const UIState& ui, Vector2 mouseP
         DrawKVRow(TR("직군 / 파티", "Class / Party"), FitTextToWidth(clsParty, cw - 92.0f, 12.5f),
                   lx, (float)PANEL_Y + 52.0f, cw, GetAdventurerClassColor(npc.advClass), 12.5f, true);
     } else {
-        DrawKVRow(TR("가문 / 신분", "Family / Role"),
-                  npc.familyName + " · " + roleStr,
-                  lx, (float)PANEL_Y + 52.0f, cw);
+        std::string famRole = npc.familyName + " · " + roleStr + " · " +
+                              GetAgeStageName(npc.ageStage) + " (" + std::to_string((int)floorf(npc.ageDays)) + TR("일", "d") + ")";
+        DrawKVRow(TR("가문 / 연령", "Family / Age"), FitTextToWidth(famRole, cw - 82.0f, 12.2f),
+                  lx, (float)PANEL_Y + 52.0f, cw,
+                  (npc.ageStage == AGE_CHILD) ? COLOR_SURPLUS : (npc.ageStage == AGE_ELDER ? COLOR_GOLD : COLOR_TEXT_LIGHT), 12.2f);
     }
 
     if (npc.isLord) {
@@ -715,35 +785,79 @@ static void DrawNpcDrawer(const GameState& gs, const UIState& ui, Vector2 mouseP
                   lx, (float)PANEL_Y + 138.0f, cw,
                   (npc.classSkillCooldown <= 0.0f) ? COLOR_GOLD : COLOR_TEXT_MUTED, 11.5f);
     } else if (!npc.isAdventurer && !npc.isLord) {
-        int masteryPct = std::min(20, npc.familyWorkDone * 2);
-        DrawKVRow(TR("가문 작업 숙련", "Family Mastery"), "+" + std::to_string(masteryPct) + "%", lx, (float)PANEL_Y + 138.0f, cw, COLOR_SURPLUS, 12.0f);
+        const SimulationConfig& scAge = GetConfig().sim;
+        int masteryPct = std::min(25, npc.familyWorkDone * 2);
+        std::string stageHint;
+        if (npc.ageStage == AGE_CHILD) {
+            int left = std::max(1, (int)ceilf(scAge.childEndDay - npc.ageDays));
+            stageHint = std::string(TR("비노동 · 가족 기분+5 · ", "Non-work · +5 Mood · ")) + std::to_string(left) + TR("일 후 청년", "d to Youth");
+        } else if (npc.ageStage == AGE_YOUTH) {
+            int left = std::max(1, (int)ceilf(scAge.youthEndDay - npc.ageDays));
+            stageHint = "+" + std::to_string(masteryPct) + "% · " + std::to_string(left) + TR("일 후 장년", "d to Adult");
+        } else if (npc.ageStage == AGE_ADULT) {
+            int left = std::max(1, (int)ceilf(scAge.elderStartDay - npc.ageDays));
+            stageHint = "+" + std::to_string(masteryPct) + "% · " + std::to_string(left) + TR("일 후 노년", "d to Elder");
+        } else {
+            stageHint = "+" + std::to_string(masteryPct) + TR("% · 제작 1.2x · 전수 2x", "% · Craft 1.2x · 2x Mentor");
+        }
+        DrawKVRow(TR("숙련 / 성장", "Mastery / Age"), FitTextToWidth(stageHint, cw - 86.0f, 11.8f),
+                  lx, (float)PANEL_Y + 138.0f, cw, COLOR_SURPLUS, 11.8f);
     }
 
-    DrawDivider(lx, (float)PANEL_Y + 160.0f, cw);
-    const char* sLbl[5] = { TR("체력", "Health"), TR("허기", "Hunger"), TR("체온", "Warmth"), TR("수면", "Sleep"), TR("기분", "Mood") };
+    // M6-2: Personal Trait & Health/Illness Strip
+    DrawDivider(lx, (float)PANEL_Y + 155.0f, cw);
+    if (!npc.isLord) {
+        std::string trStr = std::string(GetPersonalTraitName(npc.personalTrait)) + " · " + GetPersonalTraitDesc(npc.personalTrait);
+        Color trCol = (npc.personalTrait == PTRAIT_NONE) ? COLOR_TEXT_MUTED
+                    : (IsPersonalTraitPositive(npc.personalTrait) ? GetSemanticGoodColor() : COLOR_HUNGER);
+        DrawKVRow(TR("개인 특성", "Trait"), FitTextToWidth(trStr, cw - 72.0f, 11.2f),
+                  lx, (float)PANEL_Y + 161.0f, cw, trCol, 11.2f, npc.personalTrait != PTRAIT_NONE);
+
+        std::string ilStr = (npc.illness == ILLNESS_NONE)
+            ? std::string(TR("건강 (질병 없음)", "Healthy"))
+            : (std::string(GetIllnessName(npc.illness)) + " (" + std::to_string(npc.illnessDays) + TR("일 · ", "d · ") + GetIllnessEffectDesc(npc.illness) + ")");
+        DrawKVRow(TR("건강 상태", "Health"), FitTextToWidth(ilStr, cw - 72.0f, 11.2f),
+                  lx, (float)PANEL_Y + 179.0f, cw,
+                  (npc.illness == ILLNESS_NONE) ? GetSemanticGoodColor() : GetSemanticBadColor(), 11.2f, npc.illness != ILLNESS_NONE);
+    } else {
+        DrawKVRow(TR("출신 패시브", "Origin Passive"), FitTextToWidth(GetLordOriginPassiveDesc(gs.lordOrigin), cw - 86.0f, 11.2f),
+                  lx, (float)PANEL_Y + 168.0f, cw, COLOR_GOLD, 11.2f);
+    }
+
+    DrawDivider(lx, (float)PANEL_Y + 198.0f, cw);
+    const char* sLbl[6] = { TR("체력", "Health"), TR("허기", "Hunger"), TR("체온", "Warmth"), TR("수면", "Sleep"), TR("기분", "Mood"), TR("스트레스", "Stress") };
     float maxHpVal = npc.isLord ? GetConfig().combat.lord.maxHp : GetAdventurerMaxHp(npc);
-    float sVal[5] = { npc.health, npc.hunger, npc.warmth, npc.sleep, npc.mood };
-    float sMax[5] = { maxHpVal, 100.0f, 100.0f, 100.0f, 100.0f };
-    Color sCol[5] = { COLOR_HEALTH, COLOR_HUNGER, COLOR_WARMTH, COLOR_SLEEP, COLOR_MOOD };
-    for (int k = 0; k < 5; ++k) {
-        float sy = (float)PANEL_Y + 170.0f + k * 31.0f;
-        std::string sv = (k == 0 && (npc.isLord || npc.isAdventurer))
-            ? (std::to_string((int)sVal[k]) + " / " + std::to_string((int)sMax[k]))
-            : (std::to_string((int)sVal[k]) + "%");
-        DrawKVRow(sLbl[k], sv, lx, sy, cw, COLOR_TEXT_LIGHT, 12.0f);
-        DrawThinBar(Rectangle{ lx, sy + 16.0f, cw, 5.0f }, sVal[k] / sMax[k], sCol[k]);
+    float sVal[6] = { npc.health, npc.hunger, npc.warmth, npc.sleep, npc.mood, npc.isLord ? 0.0f : npc.stress };
+    float sMax[6] = { maxHpVal, 100.0f, 100.0f, 100.0f, 100.0f, 100.0f };
+    Color stressCol = (npc.stress >= 92.0f) ? GetSemanticBadColor()
+                    : ((npc.stress >= 70.0f) ? COLOR_HUNGER : COLOR_GOLD);
+    Color sCol[6] = { COLOR_HEALTH, COLOR_HUNGER, COLOR_WARMTH, COLOR_SLEEP, COLOR_MOOD, stressCol };
+    for (int k = 0; k < 6; ++k) {
+        float sy = (float)PANEL_Y + 204.0f + k * 25.0f;
+        std::string sv;
+        if (k == 0 && (npc.isLord || npc.isAdventurer || maxHpVal > 101.0f)) {
+            sv = std::to_string((int)sVal[k]) + " / " + std::to_string((int)sMax[k]);
+        } else if (k == 5) {
+            sv = std::to_string((int)sVal[k]) + "%";
+            if (!npc.isLord && npc.stress >= 92.0f) sv += TR(" [번아웃!]", " [Burnout!]");
+            else if (!npc.isLord && npc.stress >= 70.0f) sv += TR(" [과로 -20%]", " [Overwork]");
+        } else {
+            sv = std::to_string((int)sVal[k]) + "%";
+        }
+        DrawKVRow(sLbl[k], sv, lx, sy, cw, (k == 5 && npc.stress >= 70.0f) ? stressCol : COLOR_TEXT_LIGHT, 11.5f);
+        DrawThinBar(Rectangle{ lx, sy + 14.5f, cw, 4.5f }, sVal[k] / sMax[k], sCol[k]);
     }
 
-    DrawDivider(lx, (float)PANEL_Y + 332.0f, cw);
-    DrawTextUI(TR("사회적 관계", "Social Bonds"), lx, (float)PANEL_Y + 340.0f, 12.5f, COLOR_TEXT_MUTED);
+    DrawDivider(lx, (float)PANEL_Y + 357.0f, cw);
+    DrawTextUI(TR("사회적 관계", "Social Bonds"), lx, (float)PANEL_Y + 363.0f, 12.0f, COLOR_TEXT_MUTED);
     int shown = 0;
     for (const auto& rel : npc.relations) {
         if (shown >= 4) break;
         DrawKVRow(rel.targetName.c_str(), std::to_string(rel.opinion) + " · " + GetRelationType(rel.opinion),
-                  lx, (float)PANEL_Y + 362.0f + shown * 22.0f, cw, COLOR_TEXT_MUTED, 12.5f, false, COLOR_TEXT_LIGHT);
+                  lx, (float)PANEL_Y + 382.0f + shown * 19.0f, cw, COLOR_TEXT_MUTED, 11.8f, false, COLOR_TEXT_LIGHT);
         shown++;
     }
-    if (shown == 0) DrawTextUI(TR("아직 형성된 관계가 없습니다.", "No bonds yet."), lx, (float)PANEL_Y + 364.0f, 12.5f, COLOR_TEXT_MUTED);
+    if (shown == 0) DrawTextUI(TR("아직 형성된 관계가 없습니다.", "No bonds yet."), lx, (float)PANEL_Y + 384.0f, 12.0f, COLOR_TEXT_MUTED);
 
     if (npc.isLord) {
         Rectangle recBtn = { (float)PANEL_X + 18,  (float)PANEL_Y + 464, 182.0f, 36.0f };
@@ -813,21 +927,52 @@ static void DrawHouseDrawer(const GameState& gs, const UIState& ui, Vector2 mous
     std::string famVal = std::to_string((int)houseGold) + "g (" + TR("여유 ", "Surplus ") + std::to_string((int)houseSurplus) + "g)";
     DrawKVRow(TR("거주 가문 자산", "Family Wealth"), famVal, lx, (float)PANEL_Y + 76.0f, cw, COLOR_GOLD);
 
-    DrawDivider(lx, (float)PANEL_Y + 102.0f, cw);
-    DrawTextUI(TR("거주 주민", "Residents"), lx, (float)PANEL_Y + 110.0f, 12.5f, COLOR_TEXT_MUTED);
+    DrawDivider(lx, (float)PANEL_Y + 98.0f, cw);
+    DrawTextUI(TR("거주 주민", "Residents"), lx, (float)PANEL_Y + 104.0f, 12.0f, COLOR_TEXT_MUTED);
     int row = 0;
+    int primaryFamId = 0;
     for (const auto& n : gs.npcs) {
-        if (n.homeX == ui.selectedTileX && n.homeY == ui.selectedTileY && row < 6) {
-            std::string stat = std::string(TR("허기 ", "H ")) + std::to_string((int)n.hunger) + "% · " +
-                               TR("체온 ", "W ") + std::to_string((int)n.warmth) + "%";
-            DrawKVRow((n.name + " [" + n.familyName + "]").c_str(), stat,
-                      lx, (float)PANEL_Y + 134.0f + row * 24.0f, cw, COLOR_TEXT_MUTED, 12.5f, false, COLOR_TEXT_LIGHT);
-            row++;
+        if (n.homeX == ui.selectedTileX && n.homeY == ui.selectedTileY) {
+            if (primaryFamId == 0 && !n.isAdventurer && n.familyId > 0) primaryFamId = n.familyId;
+            if (row < 6) {
+                std::string leftLbl = n.name + " [" + GetAgeStageName(n.ageStage) + "]";
+                std::string stat = std::string(TR("허기 ", "H ")) + std::to_string((int)n.hunger) + "% · " +
+                                   TR("체온 ", "W ") + std::to_string((int)n.warmth) + "%";
+                DrawKVRow(FitTextToWidth(leftLbl, cw - 116.0f, 11.5f).c_str(), stat,
+                          lx, (float)PANEL_Y + 122.0f + row * 18.0f, cw, COLOR_TEXT_MUTED, 11.5f, false, COLOR_TEXT_LIGHT);
+                row++;
+            }
         }
     }
-    if (row == 0) DrawTextUI(TR("입주한 가족이 없습니다.", "No residents assigned."), lx, (float)PANEL_Y + 136.0f, 13.0f, COLOR_TEXT_MUTED);
+    if (row == 0) DrawTextUI(TR("입주한 가족이 없습니다.", "No residents assigned."), lx, (float)PANEL_Y + 124.0f, 12.0f, COLOR_TEXT_MUTED);
 
-    DrawDivider(lx, (float)PANEL_Y + 292.0f, cw);
+    // M6-1: Resident Family Natural Birth Progress & 4-Condition Checklist
+    DrawDivider(lx, (float)PANEL_Y + 234.0f, cw);
+    if (primaryFamId > 0) {
+        FamilyBirthStatus bst = EvaluateFamilyBirthStatus(gs, primaryFamId);
+        std::string bHead = std::string(TR("가문 출산 (", "Family Birth (")) + bst.surname + ")";
+        char rateBuf[48];
+        if (bst.canProgress) {
+            float eta = fmaxf(0.1f, (100.0f - bst.birthProgress) / fmaxf(1.0f, bst.dailyRate));
+            std::snprintf(rateBuf, sizeof(rateBuf), "%d%% · +%.0f%%/%s (~%.1f%s)",
+                          (int)bst.birthProgress, (double)bst.dailyRate, TR("일", "d"), (double)eta, TR("일", "d"));
+        } else {
+            std::snprintf(rateBuf, sizeof(rateBuf), "%d%% · %s", (int)bst.birthProgress, TR("대기", "Paused"));
+        }
+        DrawKVRow(bHead.c_str(), rateBuf, lx, (float)PANEL_Y + 240.0f, cw,
+                  bst.canProgress ? GetSemanticGoodColor() : COLOR_TEXT_MUTED, 11.5f, bst.canProgress);
+        DrawThinBar(Rectangle{ lx, (float)PANEL_Y + 257.0f, cw, 5.0f },
+                    bst.birthProgress / 100.0f, bst.canProgress ? GetSemanticGoodColor() : COLOR_TEXT_MUTED);
+        DrawCheckTag(lx,          (float)PANEL_Y + 267.0f, bst.condHasBed,       TR("빈침대", "Bed"),       11.0f);
+        DrawCheckTag(lx + 82.0f,  (float)PANEL_Y + 267.0f, bst.condHasCouple,    TR("성인2+", "2+Adult"),   11.0f);
+        DrawCheckTag(lx + 168.0f, (float)PANEL_Y + 267.0f, bst.condSurvivalOk,   TR("식량·체온", "Food/Warm"), 11.0f);
+        DrawCheckTag(lx + 270.0f, (float)PANEL_Y + 267.0f, bst.condMoodWealthOk, TR("기분·20g+", "Mood/20g"), 11.0f);
+    } else {
+        DrawTextUI(TR("가문 입주 시 출산 조건과 진행률이 이곳에 표시됩니다.", "Family birth conditions & progress appear once occupied."),
+                   lx, (float)PANEL_Y + 252.0f, 11.5f, COLOR_TEXT_MUTED);
+    }
+
+    DrawDivider(lx, (float)PANEL_Y + 290.0f, cw);
     DrawKVRow(TR("뒤뜰 확장", "Backyard"), GetBackyardName(b.backyard), lx, (float)PANEL_Y + 302.0f, cw, COLOR_GOLD, 13.0f, true);
     if (b.level < 2) {
         DrawTextUI(TR("Lv 2 이상에서 뒤뜰 확장을 설치할 수 있습니다.", "Upgrade to Lv 2+ to unlock backyard plots."),
@@ -2083,7 +2228,7 @@ static void DrawTileDrawer(const GameState& gs, const UIState& ui, Vector2 mouse
     bool safe = IsWithinSafeTerritory(tx, ty, gs.territoryLevel);
 
     const char* tTitle = (b.type == NONE) ? TR("빈 대지", "Empty Ground")
-                       : (b.isRuined ? GetRuinsDisplayName(b.type) : GetBuildingName(b.type));
+                       : (b.isRuined ? GetRuinsDisplayName(b.type) : GetBuildingNameSafe(b.type));
     DrawTextBold(tTitle, lx, (float)PANEL_Y + 12.0f, 15.5f, b.isRuined ? COLOR_GOLD : COLOR_TEXT_LIGHT);
 
     DrawKVRow(TR("좌표 / 계절", "Coords / Season"),
@@ -2176,6 +2321,42 @@ static void DrawTileDrawer(const GameState& gs, const UIState& ui, Vector2 mouse
         Rectangle penBtn = { (float)PANEL_X + 18, (float)PANEL_Y + 462, 232.0f, 36.0f };
         DrawFlatButton(penBtn, gs.bereavementPension ? TR("유족 연금 ON (5g/일)", "Pension ON (5g/d)") : TR("유족 연금 OFF (5g/일)", "Pension OFF (5g/d)"),
                        CheckCollisionPointRec(mousePos, penBtn), gs.bereavementPension, false, false, 12.5f, COLOR_SURPLUS);
+    } else if (b.type == INFIRMARY) {
+        const SimulationConfig& scInf = GetConfig().sim;
+        int curPat = CountInfirmaryPatients(gs, tx, ty);
+        int townSick = CountSickCitizens(gs);
+        DrawKVRow(TR("치료 병상 (수용)", "Patient Beds"),
+                  std::to_string(curPat) + " / 4" + TR("명", ""), lx, (float)PANEL_Y + 138.0f, cw, COLOR_SURPLUS, 12.5f, true);
+        DrawKVRow(TR("영지 현재 환자 / 누적 완치", "Active Sick / Cured"),
+                  std::to_string(townSick) + TR("명 / ", " / ") + std::to_string(gs.totalPatientsCured) + TR("명", ""),
+                  lx, (float)PANEL_Y + 162.0f, cw, (townSick > 0) ? GetSemanticBadColor() : COLOR_GOLD);
+        DrawKVRow(TR("위생 방어 효과", "Hygiene Aura"),
+                  gs.sanitationDays > 0
+                      ? (std::string(TR("긴급 방역 중 (전염 -92% · ", "Quarantine (-92% · ")) + std::to_string(gs.sanitationDays) + TR("일)", "d)"))
+                      : std::string(TR("전염률 -60% · 정착 매력도 +8", "Contagion -60% · Attraction +8")),
+                  lx, (float)PANEL_Y + 186.0f, cw, COLOR_SURPLUS, 12.0f);
+        DrawKVRow(TR("치료 비용 (빈민 구호 시 무료)", "Treatment Fee"),
+                  std::to_string(scInf.infirmaryHealFee) + TR("g (치유·스트레스 -25)", "g (Cures & Stress -25)"),
+                  lx, (float)PANEL_Y + 210.0f, cw, COLOR_TEXT_MUTED, 11.8f);
+        DrawDivider(lx, (float)PANEL_Y + 236.0f, cw);
+        DrawTextUI(TR("감염 환자 목록", "Infected Citizens"), lx, (float)PANEL_Y + 244.0f, 12.0f, COLOR_TEXT_MUTED);
+        int sRow = 0;
+        for (const auto& sn : gs.npcs) {
+            if (sn.illness == ILLNESS_NONE || sRow >= 4) continue;
+            DrawKVRow(sn.name.c_str(),
+                      std::string(GetIllnessName(sn.illness)) + " (" + std::to_string(sn.illnessDays) + TR("일", "d") + ")",
+                      lx, (float)PANEL_Y + 266.0f + sRow * 22.0f, cw, GetSemanticBadColor(), 11.8f, false, COLOR_TEXT_LIGHT);
+            sRow++;
+        }
+        if (sRow == 0) DrawTextUI(TR("현재 영지에 질병 환자가 없습니다.", "No infected citizens in your settlement."),
+                                  lx, (float)PANEL_Y + 268.0f, 12.0f, COLOR_SURPLUS);
+        Rectangle sanBtn = { (float)PANEL_X + 18, (float)PANEL_Y + 462, 232.0f, 36.0f };
+        std::string sanLbl = (gs.sanitationDays > 0)
+            ? (std::string(TR("긴급 방역 중 (", "Quarantine (")) + std::to_string(gs.sanitationDays) + TR("일 남음)", "d left)"))
+            : (std::string(TR("긴급 방역 · ", "Sanitation · ")) + std::to_string(scInf.sanitationCostGold) + "g");
+        DrawFlatButton(sanBtn, sanLbl.c_str(), CheckCollisionPointRec(mousePos, sanBtn),
+                       gs.sanitationDays > 0, false, (gs.sanitationDays <= 0 && gs.gold < scInf.sanitationCostGold),
+                       12.2f, COLOR_SURPLUS);
     } else if (b.type == WATCHTOWER) {
         const WatchtowerSpec& wt = GetConfig().combat.watchtower;
         std::string guardStr = TR("대기 중 (미배치)", "Unassigned");
@@ -2264,7 +2445,7 @@ static void DrawTileDrawer(const GameState& gs, const UIState& ui, Vector2 mouse
     }
 
     if (!b.isRuined && b.type != NONE && b.type != FOREST && b.type != TOWN_HALL) {
-        int bCost = GetBuildingCost(b.type);
+        int bCost = GetBuildingCostSafe(b.type);
         DrawDivider(lx, (float)PANEL_Y + 364.0f, cw);
         DrawTextUI(TR("건설 및 철거", "Build & Demolish"), lx, (float)PANEL_Y + 373.0f, 12.5f, COLOR_TEXT_MUTED);
         DrawKVRow(TR("건설 비용 / 철거 환급(50%)", "Cost / Refund (50%)"),
@@ -2488,6 +2669,303 @@ static void DrawCampaignDrawer(const GameState& gs, const UIState& ui, Vector2 m
     }
 }
 
+static void DrawPopulationDrawer(const GameState& gs, const UIState& ui, Vector2 mousePos, float lx, float cw) {
+    int civs = GetCivilianCount(gs);
+    int hutCap = GetTotalHousingCapacity(gs);
+    int advs = GetAdventurerCount(gs);
+    int innCap = GetInnCapacity(gs);
+    int maxNpcs = GetTerritoryMaxNpcs(gs);
+
+    std::string hdr = (GetLanguage() == LANG_KO)
+        ? ("인구 · 이주 · 가문  (" + std::to_string(civs) + "/" + std::to_string(hutCap) + "명)")
+        : ("Population & Families (" + std::to_string(civs) + "/" + std::to_string(hutCap) + ")");
+    DrawTextBold(hdr.c_str(), lx, (float)PANEL_Y + 12.0f, 15.0f, COLOR_TEXT_LIGHT);
+
+    // 2 Tabs
+    Rectangle t0 = { (float)PANEL_X + 18,  (float)PANEL_Y + 48, 182.0f, 26.0f };
+    Rectangle t1 = { (float)PANEL_X + 208, (float)PANEL_Y + 48, 182.0f, 26.0f };
+    DrawFlatButton(t0, TR("외부 이주 · 정책", "Immigration"), CheckCollisionPointRec(mousePos, t0), ui.popTab == 0, false, false, 12.0f, COLOR_GOLD);
+    DrawFlatButton(t1, TR("가문 번식 · 세대", "Families & Births"), CheckCollisionPointRec(mousePos, t1), ui.popTab == 1, false, false, 12.0f, COLOR_SURPLUS);
+
+    if (ui.popTab == 0) {
+        AttractionBreakdown ab = ComputeSettlementAttraction(gs);
+        const SimulationConfig& sc = GetConfig().sim;
+
+        // Card 1: External Immigration & Attraction Breakdown
+        Rectangle c1 = { lx, (float)PANEL_Y + 82.0f, cw, 184.0f };
+        DrawRectangleRounded(c1, 0.08f, 4, COLOR_CARD);
+        DrawRectangleRoundedLinesEx(c1, 0.08f, 4, 1.0f,
+                                    (gs.emigrationWarningDays >= 2) ? UI_COL_DANGER_LINE : COL_HAIRLINE);
+
+        Color attCol = (ab.total >= 65) ? GetSemanticGoodColor()
+                     : ((ab.total >= 35) ? COLOR_GOLD : GetSemanticBadColor());
+        std::string attVal = std::to_string(ab.total) + " / 100 · " +
+                             TR("빈 침대 ", "Free Beds ") + std::to_string(ab.freeBeds);
+        DrawKVRow(TR("정착 매력도", "Settlement Attraction"), attVal,
+                  lx + 10.0f, (float)PANEL_Y + 90.0f, cw - 20.0f, attCol, 12.5f, true);
+        DrawThinBar(Rectangle{ lx + 10.0f, (float)PANEL_Y + 110.0f, cw - 20.0f, 6.0f },
+                    (float)ab.total / 100.0f, attCol);
+
+        // Itemized Positive & Negative Factors
+        std::string posLine, negLine;
+        auto addPos = [&](const char* lbl, int val) {
+            if (val <= 0) return;
+            if (!posLine.empty()) posLine += " · ";
+            posLine += std::string(lbl) + "+" + std::to_string(val);
+        };
+        auto addNeg = [&](const char* lbl, int val) {
+            if (val >= 0) return;
+            if (!negLine.empty()) negLine += " · ";
+            negLine += std::string(lbl) + std::to_string(val);
+        };
+        addPos(TR("빈집", "Beds"), ab.housingBonus);
+        addPos(TR("비축", "Stock"), ab.supplyBonus);
+        addPos(TR("저세율", "Tax"), ab.taxEffect);
+        addPos(TR("장려임금", "Wage"), ab.wageEffect);
+        addPos(TR("인프라", "Infra"), ab.infraBonus);
+        addPos(TR("번영", "Prosp"), ab.prosperityBonus);
+        addPos(TR("초청공고", "Charter"), ab.charterBonus);
+
+        addNeg(TR("비축위기", "Crisis"), ab.supplyBonus);
+        addNeg(TR("고세율", "HighTax"), ab.taxEffect);
+        addNeg(TR("긴축임금", "LowWage"), ab.wageEffect);
+        addNeg(TR("소요", "Unrest"), ab.unrestPenalty);
+        addNeg(TR("혹한·침공", "Hazard"), ab.hazardPenalty);
+        addNeg(TR("주민희생", "Deaths"), ab.tragedyPenalty);
+
+        if (posLine.empty()) posLine = TR("가점 요인 없음 (기준 50)", "No bonuses (Base 50)");
+        if (negLine.empty()) negLine = TR("감점 요인 없음 (안정)", "No penalties (Stable)");
+        DrawTextUI(FitTextToWidth(posLine, cw - 20.0f, 11.0f).c_str(),
+                   lx + 10.0f, (float)PANEL_Y + 122.0f, 11.0f, GetSemanticGoodColor());
+        DrawTextUI(FitTextToWidth(negLine, cw - 20.0f, 11.0f).c_str(),
+                   lx + 10.0f, (float)PANEL_Y + 139.0f, 11.0f,
+                   (ab.supplyBonus < 0 || ab.taxEffect < 0 || ab.wageEffect < 0 || ab.unrestPenalty < 0 || ab.hazardPenalty < 0 || ab.tragedyPenalty < 0)
+                       ? GetSemanticBadColor() : COLOR_TEXT_MUTED);
+
+        // Live Immigration Progress & ETA
+        char immBuf[64];
+        if (ab.dailyProgressRate > 0.0f) {
+            float eta = fmaxf(0.1f, (100.0f - gs.immigrantProgress) / ab.dailyProgressRate);
+            std::snprintf(immBuf, sizeof(immBuf), "%d%% · %s %.1f%s",
+                          (int)gs.immigrantProgress, TR("약", "~"), (double)eta, TR("일 후 관문 도착", "d to Gate"));
+        } else {
+            std::snprintf(immBuf, sizeof(immBuf), "%d%% · %s", (int)gs.immigrantProgress, TR("중단됨", "Paused"));
+        }
+        DrawKVRow(TR("외부 이주 게이지", "Immigration Gauge"), immBuf,
+                  lx + 10.0f, (float)PANEL_Y + 162.0f, cw - 20.0f,
+                  (ab.dailyProgressRate > 0.0f) ? COLOR_TEXT_LIGHT : GetSemanticBadColor(), 12.0f, true);
+        DrawThinBar(Rectangle{ lx + 10.0f, (float)PANEL_Y + 181.0f, cw - 20.0f, 6.0f },
+                    gs.immigrantProgress / 100.0f,
+                    (ab.dailyProgressRate > 0.0f) ? GetSemanticGoodColor() : GetSemanticBadColor());
+
+        if (!ab.blockerReason.empty()) {
+            DrawCheckTag(lx + 10.0f, (float)PANEL_Y + 194.0f, false,
+                         FitTextToWidth(ab.blockerReason, cw - 34.0f, 11.3f).c_str(), 11.3f);
+        } else {
+            DrawCheckTag(lx + 10.0f, (float)PANEL_Y + 194.0f, true,
+                         TR("남문·동문 개척 도로로 부부 가문 또는 단신 입성", "Settler couples/singles march in via South/East Gate"), 11.2f);
+        }
+
+        if (gs.emigrationWarningDays >= 1) {
+            std::string emWarn = (GetLanguage() == LANG_KO)
+                ? ("이탈 경고 (" + std::to_string(gs.emigrationWarningDays) + "/3일): 매력도<25 & 민심<30 — 즉시 개선 필요!")
+                : ("Emigration Risk (" + std::to_string(gs.emigrationWarningDays) + "/3d): Attraction<25 & Mood<30!");
+            DrawTextBold(FitTextToWidth(emWarn, cw - 20.0f, 11.2f).c_str(),
+                         lx + 10.0f, (float)PANEL_Y + 215.0f, 11.2f, GetSemanticBadColor());
+        } else {
+            std::string capLine = (GetLanguage() == LANG_KO)
+                ? ("영토 인구 상한: " + std::to_string((int)gs.npcs.size()) + " / " + std::to_string(maxNpcs) +
+                   "명 (Lv1:" + std::to_string(sc.maxNpcsLv1) + " · Lv2:" + std::to_string(sc.maxNpcsLv2) +
+                   " · Lv3:" + std::to_string(sc.maxNpcsLv3) + ")")
+                : ("Territory Pop Cap: " + std::to_string((int)gs.npcs.size()) + " / " + std::to_string(maxNpcs) +
+                   " (Lv1:" + std::to_string(sc.maxNpcsLv1) + " Lv2:" + std::to_string(sc.maxNpcsLv2) +
+                   " Lv3:" + std::to_string(sc.maxNpcsLv3) + ")");
+            DrawTextUI(FitTextToWidth(capLine, cw - 20.0f, 11.0f).c_str(),
+                       lx + 10.0f, (float)PANEL_Y + 215.0f, 11.0f, COLOR_TEXT_MUTED);
+        }
+
+        std::string cumStr = (GetLanguage() == LANG_KO)
+            ? ("누적: 이주 " + std::to_string(gs.totalImmigrants) + " · 출산 " + std::to_string(gs.totalBirths) +
+               " · 혼인 " + std::to_string(gs.totalMarriages) + " · 이탈 " + std::to_string(gs.totalEmigrants))
+            : ("Total: Imm " + std::to_string(gs.totalImmigrants) + " · Birth " + std::to_string(gs.totalBirths) +
+               " · Wed " + std::to_string(gs.totalMarriages) + " · Left " + std::to_string(gs.totalEmigrants));
+        DrawTextUI(cumStr.c_str(), lx + 10.0f, (float)PANEL_Y + 239.0f, 11.2f, COLOR_GOLD);
+
+        // Active Lord Policies, Seasonal Festival & Emergency Sanitation (2x2 clean grid)
+        Rectangle chBtn  = { (float)PANEL_X + 18,  (float)PANEL_Y + 274, 182.0f, 34.0f };
+        Rectangle subBtn = { (float)PANEL_X + 208, (float)PANEL_Y + 274, 182.0f, 34.0f };
+        Rectangle fesBtn = { (float)PANEL_X + 18,  (float)PANEL_Y + 314, 182.0f, 34.0f };
+        Rectangle sanBtn = { (float)PANEL_X + 208, (float)PANEL_Y + 314, 182.0f, 34.0f };
+
+        std::string chLbl = (gs.settlerCharterDays > 0)
+            ? ((GetLanguage() == LANG_KO)
+                   ? ("초청 공고 (" + std::to_string(gs.settlerCharterDays) + "일 · +30/2x)")
+                   : ("Charter (" + std::to_string(gs.settlerCharterDays) + "d · +30/2x)"))
+            : ((GetLanguage() == LANG_KO)
+                   ? ("정착민 공고 · " + std::to_string(sc.settlerCharterCost) + "g")
+                   : ("Charter · " + std::to_string(sc.settlerCharterCost) + "g"));
+        DrawFlatButton(chBtn, chLbl.c_str(), CheckCollisionPointRec(mousePos, chBtn),
+                       gs.settlerCharterDays > 0, false, (gs.settlerCharterDays <= 0 && gs.gold < sc.settlerCharterCost),
+                       11.4f, COLOR_SURPLUS);
+
+        std::string subLbl = gs.birthSubsidyEnabled
+            ? ((GetLanguage() == LANG_KO)
+                   ? ("출산 보조금 ON (" + std::to_string(sc.birthSubsidyCost) + "g)")
+                   : ("Birth Sub ON (" + std::to_string(sc.birthSubsidyCost) + "g)"))
+            : ((GetLanguage() == LANG_KO)
+                   ? ("출산 보조금 OFF (" + std::to_string(sc.birthSubsidyCost) + "g)")
+                   : ("Birth Sub OFF (" + std::to_string(sc.birthSubsidyCost) + "g)"));
+        DrawFlatButton(subBtn, subLbl.c_str(), CheckCollisionPointRec(mousePos, subBtn),
+                       gs.birthSubsidyEnabled, false, false, 11.4f, COLOR_GOLD);
+
+        FestivalType curSeasonFest = GetCurrentSeasonFestival(gs.currentSeason);
+        bool canFest = CanHostSeasonalFestival(gs);
+        std::string fesLbl;
+        if (gs.festivalDaysLeft > 0) {
+            fesLbl = std::string(GetFestivalName(gs.activeFestival)) + " (" + std::to_string(gs.festivalDaysLeft) + TR("일", "d") + ")";
+        } else if (gs.festivalCooldownDays > 0) {
+            fesLbl = std::string(TR("축제 대기 (", "Fest CD (")) + std::to_string(gs.festivalCooldownDays) + TR("일)", "d)");
+        } else {
+            fesLbl = std::string(GetFestivalName(curSeasonFest)) + " · " + std::to_string(sc.festivalCostGold) + "g";
+        }
+        DrawFlatButton(fesBtn, FitTextToWidth(fesLbl, 170.0f, 11.2f).c_str(), CheckCollisionPointRec(mousePos, fesBtn),
+                       gs.festivalDaysLeft > 0, false, (gs.festivalDaysLeft <= 0 && !canFest),
+                       11.2f, COLOR_GOLD);
+
+        int sickN = CountSickCitizens(gs);
+        std::string sanLbl = (gs.sanitationDays > 0)
+            ? (std::string(TR("방역 중 (", "Quarantine (")) + std::to_string(gs.sanitationDays) + TR("일)", "d)"))
+            : (std::string(TR("긴급 방역 · ", "Sanitize · ")) + std::to_string(sc.sanitationCostGold) + "g" +
+               (sickN > 0 ? (" [" + std::to_string(sickN) + "]") : ""));
+        DrawFlatButton(sanBtn, sanLbl.c_str(), CheckCollisionPointRec(mousePos, sanBtn),
+                       gs.sanitationDays > 0, (sickN > 0 && gs.sanitationDays <= 0),
+                       (gs.sanitationDays <= 0 && gs.gold < sc.sanitationCostGold),
+                       11.2f, COLOR_SURPLUS);
+
+        // Card 2: Adventurer Arrivals
+        AdventurerArrivalInfo advInfo = ComputeAdventurerArrivalInfo(gs);
+        Rectangle c2 = { lx, (float)PANEL_Y + 358.0f, cw, 140.0f };
+        DrawRectangleRounded(c2, 0.08f, 4, COLOR_CARD);
+        DrawRectangleRoundedLinesEx(c2, 0.08f, 4, 1.0f, COL_HAIRLINE);
+
+        std::string innStr = std::to_string(advs) + " / " + std::to_string(innCap) + TR("명", "");
+        DrawKVRow(TR("모험가 여관 수용 / 유입", "Adventurer Inn Capacity"), innStr,
+                  lx + 10.0f, (float)PANEL_Y + 368.0f, cw - 20.0f, COLOR_INN, 12.5f, true);
+
+        char advBuf[48];
+        std::snprintf(advBuf, sizeof(advBuf), "%d%% · %s",
+                      (int)advInfo.progress, advInfo.canProgress ? TR("합류 중", "Arriving") : TR("대기", "Waiting"));
+        DrawKVRow(TR("모험가 합류 게이지", "Hero Arrival Gauge"), advBuf,
+                  lx + 10.0f, (float)PANEL_Y + 390.0f, cw - 20.0f,
+                  advInfo.canProgress ? COLOR_TEXT_LIGHT : COLOR_TEXT_MUTED, 11.8f);
+        DrawThinBar(Rectangle{ lx + 10.0f, (float)PANEL_Y + 409.0f, cw - 20.0f, 6.0f },
+                    advInfo.progress / 100.0f, advInfo.canProgress ? COLOR_INN : COLOR_TEXT_MUTED);
+
+        Color advReasonCol = !advInfo.canProgress ? GetSemanticBadColor()
+                           : ((gs.factionRep[FACTION_ADVENTURERS] < 30) ? COLOR_HUNGER : GetSemanticGoodColor());
+        DrawTextBold(FitTextToWidth(advInfo.statusReason, cw - 20.0f, 11.8f).c_str(),
+                     lx + 10.0f, (float)PANEL_Y + 424.0f, 11.8f, advReasonCol);
+        DrawTextUI(TR("여관은 채당 4명(1파티)을 수용하며, 봄 3일차부터 개방됩니다.",
+                      "Each Inn houses 4 heroes (1 party), unlocking on Spring Day 3."),
+                   lx + 10.0f, (float)PANEL_Y + 448.0f, 11.0f, COLOR_TEXT_MUTED);
+        DrawTextUI(TR("[Q] 의뢰소에서 4인 파티 편성 및 던전 원정을 지시할 수 있습니다.",
+                      "Manage 4-hero parties & dungeon raids in Quests [Q]."),
+                   lx + 10.0f, (float)PANEL_Y + 470.0f, 11.0f, COLOR_GOLD);
+    } else {
+        // Tab 1: Compressed Lifecycle Demographics & Per-Family Natural Birth Cards
+        int cntC = 0, cntY = 0, cntA = 0, cntE = 0;
+        for (const auto& n : gs.npcs) {
+            if (n.isAdventurer || n.isLord || n.health <= 0.0f) continue;
+            if (n.ageStage == AGE_CHILD) cntC++;
+            else if (n.ageStage == AGE_YOUTH) cntY++;
+            else if (n.ageStage == AGE_ADULT) cntA++;
+            else cntE++;
+        }
+        Rectangle demoR = { lx, (float)PANEL_Y + 82.0f, cw, 44.0f };
+        DrawRectangleRounded(demoR, 0.12f, 4, COLOR_CARD);
+        DrawRectangleRoundedLinesEx(demoR, 0.12f, 4, 1.0f, COL_HAIRLINE);
+        std::string ageRow = (GetLanguage() == LANG_KO)
+            ? ("아동 " + std::to_string(cntC) + " · 청년 " + std::to_string(cntY) +
+               " · 장년 " + std::to_string(cntA) + " · 노년 " + std::to_string(cntE))
+            : ("Child " + std::to_string(cntC) + " · Youth " + std::to_string(cntY) +
+               " · Adult " + std::to_string(cntA) + " · Elder " + std::to_string(cntE));
+        DrawKVRow(TR("세대 구성", "Demographics"), ageRow, lx + 10.0f, (float)PANEL_Y + 87.0f, cw - 20.0f, COLOR_GOLD, 12.0f, true);
+        DrawTextUI(TR("아동(0-8d 비노동) → 청년(8-20d 도제) → 장년(20-80d) → 노년(80d+ 장인)",
+                      "Child(0-8d) → Youth(8-20d 0.85x) → Adult(20-80d) → Elder(80d+ 1.2x craft)"),
+                   lx + 10.0f, (float)PANEL_Y + 107.0f, 10.6f, COLOR_TEXT_MUTED);
+
+        std::vector<FamilyBirthStatus> liveFams;
+        for (const auto& fa : gs.families) {
+            FamilyBirthStatus st = EvaluateFamilyBirthStatus(gs, fa.familyId);
+            if (st.totalMembers > 0) liveFams.push_back(st);
+        }
+        int totalPages = std::max(1, ((int)liveFams.size() + 3) / 4);
+        int page = std::max(0, std::min(totalPages - 1, ui.popFamilyPage));
+
+        std::string famHdr = (GetLanguage() == LANG_KO)
+            ? ("가문별 자연 번식 (" + std::to_string((int)liveFams.size()) + "가문 · 클릭 시 민가)")
+            : ("Family Reproduction (" + std::to_string((int)liveFams.size()) + " · Click for Hut)");
+        DrawTextUI(famHdr.c_str(), lx, (float)PANEL_Y + 134.0f, 11.8f, COLOR_TEXT_MUTED);
+        if (totalPages > 1) {
+            Rectangle pPrev = { (float)PANEL_X + 336, (float)PANEL_Y + 130, 24.0f, 22.0f };
+            Rectangle pNext = { (float)PANEL_X + 366, (float)PANEL_Y + 130, 24.0f, 22.0f };
+            DrawFlatButton(pPrev, "◀", CheckCollisionPointRec(mousePos, pPrev), false, false, false, 11.0f);
+            DrawFlatButton(pNext, "▶", CheckCollisionPointRec(mousePos, pNext), false, false, false, 11.0f);
+        }
+
+        if (liveFams.empty()) {
+            DrawTextUI(TR("거주 중인 주민 가문이 없습니다.", "No settled citizen families yet."),
+                       lx, (float)PANEL_Y + 166.0f, 12.5f, COLOR_TEXT_MUTED);
+        } else {
+            int startIdx = page * 4;
+            for (int r = 0; r < 4 && (startIdx + r) < (int)liveFams.size(); ++r) {
+                const FamilyBirthStatus& st = liveFams[startIdx + r];
+                const FamilyAccount* fa = FindFamilyAccount(gs, st.familyId);
+                Rectangle cr = { lx, (float)PANEL_Y + 158.0f + r * 86.0f, cw, 80.0f };
+                bool hov = CheckCollisionPointRec(mousePos, cr);
+                DrawRectangleRounded(cr, 0.10f, 4, hov ? COLOR_CARD_HOVER : COLOR_CARD);
+                DrawRectangleRoundedLinesEx(cr, 0.10f, 4, 1.0f,
+                                            st.canProgress ? Color{ 102, 212, 134, 95 } : (hov ? COL_HAIRLINE_HOV : COL_HAIRLINE));
+
+                std::string fLeft = st.surname + TR(" 가문", "");
+                if (fa && fa->trait != TRAIT_NONE) fLeft += std::string(" (") + GetFamilyTraitName(fa->trait) + ")";
+                fLeft += " · " + std::to_string((int)st.treasuryGold) + "g";
+                std::string fRight = (GetLanguage() == LANG_KO)
+                    ? ("장" + std::to_string(st.adults) + " 청" + std::to_string(st.youths) +
+                       " 아" + std::to_string(st.children) + " 노" + std::to_string(st.elders))
+                    : ("A" + std::to_string(st.adults) + " Y" + std::to_string(st.youths) +
+                       " C" + std::to_string(st.children) + " E" + std::to_string(st.elders));
+                DrawKVRow(FitTextToWidth(fLeft, cw - 110.0f, 12.0f).c_str(), fRight,
+                          cr.x + 10.0f, cr.y + 6.0f, cr.width - 20.0f, COLOR_TEXT_MUTED, 12.0f, false, COLOR_TEXT_LIGHT);
+
+                DrawCheckTag(cr.x + 10.0f,  cr.y + 25.0f, st.condHasBed,       TR("빈침대", "Bed"),      10.8f);
+                DrawCheckTag(cr.x + 92.0f,  cr.y + 25.0f, st.condHasCouple,    TR("성인2+", "2+Adl"),    10.8f);
+                DrawCheckTag(cr.x + 178.0f, cr.y + 25.0f, st.condSurvivalOk,   TR("식량·체온", "Surv"),   10.8f);
+                DrawCheckTag(cr.x + 270.0f, cr.y + 25.0f, st.condMoodWealthOk, TR("기분·20g", "Mood/g"), 10.8f);
+
+                DrawThinBar(Rectangle{ cr.x + 10.0f, cr.y + 44.0f, cr.width - 20.0f, 5.0f },
+                            st.birthProgress / 100.0f, st.canProgress ? GetSemanticGoodColor() : COLOR_TEXT_MUTED);
+
+                std::string pLeft = std::string(TR("출산 ", "Birth ")) + std::to_string((int)st.birthProgress) + "%";
+                std::string pRight;
+                Color pCol = GetSemanticBadColor();
+                if (st.canProgress) {
+                    float eta = fmaxf(0.1f, (100.0f - st.birthProgress) / fmaxf(1.0f, st.dailyRate));
+                    char eBuf[48];
+                    std::snprintf(eBuf, sizeof(eBuf), "+%.0f%%/%s · %s %.1f%s",
+                                  (double)st.dailyRate, TR("일", "d"), TR("약", "~"), (double)eta, TR("일", "d"));
+                    pRight = eBuf;
+                    pCol = GetSemanticGoodColor();
+                } else {
+                    pRight = st.missingReason;
+                }
+                DrawKVRow(pLeft.c_str(), FitTextToWidth(pRight, cr.width - 108.0f, 11.0f),
+                          cr.x + 10.0f, cr.y + 56.0f, cr.width - 20.0f, pCol, 11.0f, st.canProgress, COLOR_TEXT_MUTED);
+            }
+        }
+    }
+}
+
 void DrawActiveDrawerPanel(const GameState& gs, const UIState& ui, Vector2 mousePos) {
     if (ui.activePanel == PANEL_NONE) return;
 
@@ -2541,6 +3019,7 @@ void DrawActiveDrawerPanel(const GameState& gs, const UIState& ui, Vector2 mouse
             break;
         case PANEL_CHRONICLE: DrawChronicleDrawer(gs, ui, localMouse, lx, cw); break;
         case PANEL_CAMPAIGN:  DrawCampaignDrawer(gs, ui, localMouse, lx, cw);  break;
+        case PANEL_POPULATION: DrawPopulationDrawer(gs, ui, localMouse, lx, cw); break;
         default: break;
     }
     rlPopMatrix();

@@ -256,11 +256,11 @@ int RallyMilitia(GameState& gs) {
         return 0;
     }
 
-    // Gather eligible civilians (during active night Demon Invasion, wake sleeping healthy citizens too!)
+    // Gather eligible civilians (M6-1: blocks Children & Elders via CanNpcConscript)
     std::vector<int> candidates;
     for (int i = 0; i < (int)gs.npcs.size(); ++i) {
         const NPC& npc = gs.npcs[i];
-        if (!npc.isLord && !npc.isAdventurer && !npc.isGuard && !npc.isMilitia &&
+        if (CanNpcConscript(npc) &&
             (!npc.isSleeping || gs.invasionActive) && npc.health > 25.0f) {
             candidates.push_back(i);
         }
@@ -1006,7 +1006,7 @@ void HandleMonsterKilled(GameState& gs, int monIdx, int killerNpcId) {
         adv.npcGold += (float)share;
         gs.floatTexts.push_back(FloatingText{ "+" + std::to_string(bounty - cut) + "g (Adv) +" + std::to_string(cut) + "g (Town)", hw, 2.5f, COLOR_GOLD });
 
-        float xpGain = ms.xp;
+        float xpGain = ms.xp * ((gs.festivalDaysLeft > 0 && gs.activeFestival == FESTIVAL_SUMMER_TOURNEY) ? 1.40f : 1.0f);
         adv.adventurerExp += xpGain;
         if (adv.adventurerExp >= 100.0f) {
             adv.adventurerLevel++;
@@ -1404,6 +1404,7 @@ void UpdateMilitaryAndDungeons(GameState& gs, float dt, float timeScale) {
                     if (IsTileUnderWard(gs, enemy.gridPos.x, enemy.gridPos.y, WARD_SANCTIFIED)) {
                         finalDmg *= GetConfig().combat.ward.sanctifiedDmgMult;
                     }
+                    finalDmg *= GetTraitCombatAtkMult(troop.personalTrait);
                     enemy.health -= finalDmg;
                     bool isMercArcher = (troop.isAdventurer && troop.advClass == ADV_ARCHER);
                     bool isMercMage   = (troop.isAdventurer && troop.advClass == ADV_MAGE);

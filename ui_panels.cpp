@@ -41,10 +41,17 @@ static inline int GetMinimapMapX() { return GetMinimapX() + 28; }
 static inline int GetMinimapY() { return GetUiH() - MM_H - 10; }
 static inline int GetMinimapMapY() { return GetMinimapY() + 24; }
 
-static const int DOCK_COUNT = 10;
-static const int DOCK_ITEM_W = 78;
-static const int DOCK_W = DOCK_COUNT * DOCK_ITEM_W + 16; // 796
+static const int DOCK_COUNT = 11;
+static const int DOCK_ITEM_W = 72;
+static const int DOCK_W = DOCK_COUNT * DOCK_ITEM_W + 16; // 808
 static const int DOCK_H = 50;
+
+// Dynamic Top Bar resource hit-test bounds updated on render (eliminates hardcoded X mismatch!)
+static float g_topPopStartX  = 330.0f;
+static float g_topPopEndX    = 470.0f;
+static float g_topArmsStartX = 470.0f;
+static float g_topLandStartX = 556.0f;
+static float g_topLandEndX   = 636.0f;
 static inline int GetDockX() {
     int centered = (GetUiW() - DOCK_W) / 2;
     int maxRight = GetMinimapX() - DOCK_W - 12;
@@ -366,6 +373,15 @@ static std::vector<AlertChip> GetAlertChips(const GameState& gs) {
 
     if (gs.invasionActive) {
         pushChip(4, GetSemanticBadColor(), TR("침공 진행 중", "Invasion"));
+    }
+    if (gs.emigrationWarningDays >= 2) {
+        pushChip(9, GetSemanticBadColor(), TR("이탈 경고", "Emigration"));
+    }
+    if (CountSickCitizens(gs) > 0) {
+        pushChip(10, GetSemanticBadColor(), TR("질병 발생", "Illness"));
+    }
+    if (gs.festivalDaysLeft > 0 && gs.activeFestival != FESTIVAL_NONE) {
+        pushChip(11, COLOR_GOLD, GetFestivalName(gs.activeFestival));
     }
     if (gs.activeDrama.active) {
         pushChip(5, COLOR_GOLD, TR("영지 사건", "Event"));
@@ -1022,6 +1038,7 @@ static bool IsInteractiveBuildingType(const Building& b) {
         case WATCHTOWER:
         case WARD_PYLON:
         case MEMORIAL:
+        case INFIRMARY:
             return true;
         default:
             return false;
@@ -1039,6 +1056,7 @@ static float GetBuildingPickHeight(const Building& b) {
         case BLACKSMITH:
         case WOODCUTTER:
         case PEASANT_HUT:        return (b.level >= 2) ? 56.0f : 48.0f;
+        case INFIRMARY:          return 46.0f;
         case MEMORIAL:           return 44.0f;
         case TOWN_SQUARE:        return 26.0f;
         case FARMLAND:           return 24.0f;
@@ -2499,21 +2517,28 @@ void HandleUIInteractions(GameState& gs, UIState& ui, Vector2 mousePos, bool lef
                     ui.activePanel = PANEL_PLAZA;
                     ui.plazaTab = 0;
                     ui.showBuildMenu = false;
+                } else if (al.kind == 9 || al.kind == 10 || al.kind == 11) {
+                    ui.activePanel = PANEL_POPULATION;
+                    ui.popTab = 0;
+                    ui.showBuildMenu = false;
                 }
                 return;
             }
         }
 
-        // Left resource quick shortcuts
+        // Left resource quick shortcuts (exact hit-tested against rendered Top Bar positions!)
         if (mousePos.x <= 112.0f) {
             ui.activePanel = (ui.activePanel == PANEL_CAMPAIGN) ? PANEL_NONE : PANEL_CAMPAIGN;
             ui.showBuildMenu = false;
-        } else if (mousePos.x >= 468.0f && mousePos.x < 556.0f) {
+        } else if (mousePos.x >= g_topPopStartX && mousePos.x < g_topPopEndX) {
+            ui.activePanel = (ui.activePanel == PANEL_POPULATION) ? PANEL_NONE : PANEL_POPULATION;
+            ui.showBuildMenu = false;
+        } else if (mousePos.x >= g_topArmsStartX && mousePos.x < g_topLandStartX) {
             ui.activePanel = (ui.activePanel == PANEL_MILITARY) ? PANEL_NONE : PANEL_MILITARY;
             ui.showBuildMenu = false;
-        } else if (mousePos.x >= 556.0f && mousePos.x < 632.0f) {
+        } else if (mousePos.x >= g_topLandStartX && mousePos.x < g_topLandEndX) {
             ExpandTerritory(gs);
-        } else if (mousePos.x < 468.0f) {
+        } else if (mousePos.x < g_topPopStartX) {
             ui.activePanel = (ui.activePanel == PANEL_ECONOMY) ? PANEL_NONE : PANEL_ECONOMY;
             ui.showBuildMenu = false;
         }
@@ -2624,18 +2649,21 @@ void HandleUIInteractions(GameState& gs, UIState& ui, Vector2 mousePos, bool lef
                     ui.activePanel = (ui.activePanel == PANEL_ECONOMY) ? PANEL_NONE : PANEL_ECONOMY;
                     ui.showBuildMenu = false;
                 } else if (i == 5) {
-                    ui.activePanel = (ui.activePanel == PANEL_TOWNHALL) ? PANEL_NONE : PANEL_TOWNHALL;
+                    ui.activePanel = (ui.activePanel == PANEL_POPULATION) ? PANEL_NONE : PANEL_POPULATION;
                     ui.showBuildMenu = false;
                 } else if (i == 6) {
-                    ui.activePanel = (ui.activePanel == PANEL_PLAZA) ? PANEL_NONE : PANEL_PLAZA;
+                    ui.activePanel = (ui.activePanel == PANEL_TOWNHALL) ? PANEL_NONE : PANEL_TOWNHALL;
                     ui.showBuildMenu = false;
                 } else if (i == 7) {
-                    ui.activePanel = (ui.activePanel == PANEL_CHRONICLE) ? PANEL_NONE : PANEL_CHRONICLE;
+                    ui.activePanel = (ui.activePanel == PANEL_PLAZA) ? PANEL_NONE : PANEL_PLAZA;
                     ui.showBuildMenu = false;
                 } else if (i == 8) {
-                    ui.activePanel = (ui.activePanel == PANEL_CAMPAIGN) ? PANEL_NONE : PANEL_CAMPAIGN;
+                    ui.activePanel = (ui.activePanel == PANEL_CHRONICLE) ? PANEL_NONE : PANEL_CHRONICLE;
                     ui.showBuildMenu = false;
                 } else if (i == 9) {
+                    ui.activePanel = (ui.activePanel == PANEL_CAMPAIGN) ? PANEL_NONE : PANEL_CAMPAIGN;
+                    ui.showBuildMenu = false;
+                } else if (i == 10) {
                     ExpandTerritory(gs);
                 }
                 return;
@@ -2697,9 +2725,9 @@ void HandleUIInteractions(GameState& gs, UIState& ui, Vector2 mousePos, bool lef
         }
         BuildingType cat1[6] = { TOWN_HALL, TOWN_SQUARE, WATCHTOWER, WARD_PYLON, ROAD, FENCE };
         BuildingType cat2[3] = { WOODCUTTER, FARMLAND, BLACKSMITH };
-        BuildingType cat3[4] = { PEASANT_HUT, ADVENTURER_LODGING, TAVERN, MEMORIAL };
+        BuildingType cat3[5] = { PEASANT_HUT, ADVENTURER_LODGING, TAVERN, MEMORIAL, INFIRMARY };
         BuildingType* arr = (ui.buildCategory == 1) ? cat1 : (ui.buildCategory == 2 ? cat2 : cat3);
-        int cnt = (ui.buildCategory == 1) ? 6 : (ui.buildCategory == 2 ? 3 : 4);
+        int cnt = (ui.buildCategory == 1) ? 6 : (ui.buildCategory == 2 ? 3 : 5);
         int gap = 10;
         int cardW = (MENU_W - 28 - gap * (cnt - 1)) / cnt;
         int sx = menuX + 14;
@@ -2762,19 +2790,26 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
     };
 
     int totalFood = gs.townMeat + gs.townPlant;
-    int civCntTop = 0;
-    for (const auto& n : gs.npcs) {
-        if (!n.isAdventurer && !n.isLord) civCntTop++;
-    }
+    int civCntTop = GetCivilianCount(gs);
     int hutCapTop = GetTotalHousingCapacity(gs);
-    std::string popDisp = std::to_string(civCntTop) + "/" + std::to_string(hutCapTop) +
-                          (advCnt > 0 ? ("+" + std::to_string(advCnt)) : "");
+    int innCapTop = GetInnCapacity(gs);
     drawRes(as.icGold, TR("금", "G"), std::to_string(gs.gold) + "g", (gs.econ.lastDayNet >= 0) ? COLOR_GOLD : GetSemanticBadColor());
     drawRes(as.icFood, TR("식", "F"), std::to_string(totalFood), (totalFood < 30) ? GetSemanticBadColor() : COLOR_TEXT_LIGHT);
     drawRes(as.icWood, TR("목", "W"), std::to_string(gs.townFirewood), (gs.townFirewood < 15) ? GetSemanticBadColor() : COLOR_TEXT_LIGHT);
-    drawRes(as.icPop,  TR("인", "P"), popDisp, (civCntTop >= hutCapTop) ? GetSemanticBadColor() : COLOR_TEXT_LIGHT);
+
+    g_topPopStartX = resCursor - 6.0f;
+    drawRes(as.icPop, TR("주민", "Civ"), std::to_string(civCntTop) + "/" + std::to_string(hutCapTop),
+            (gs.emigrationWarningDays >= 2 || civCntTop >= hutCapTop) ? GetSemanticBadColor() : COLOR_TEXT_LIGHT);
+    if (innCapTop > 0 || advCnt > 0) {
+        drawRes(Texture2D{}, TR("모험가", "Hero"), std::to_string(advCnt) + "/" + std::to_string(innCapTop), COLOR_INN);
+    }
+    g_topPopEndX = resCursor - 6.0f;
+
+    g_topArmsStartX = g_topPopEndX;
     drawRes(as.icArms, TR("장", "A"), std::to_string(gs.townWeapons) + "/" + std::to_string(gs.townRareWeapons), COLOR_TEXT_LIGHT);
+    g_topLandStartX = resCursor - 6.0f;
     drawRes(as.icLand, TR("토", "L"), "Lv" + std::to_string(gs.territoryLevel), COLOR_TEXT_LIGHT);
+    g_topLandEndX = resCursor;
 
     // Subtle inline alert chips
     auto alerts = GetAlertChips(gs);
@@ -3099,6 +3134,7 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
                 else if (mb.type == BLACKSMITH) mc = Color{ 206, 78, 76, 245 };
                 else if (mb.type == TOWN_HALL) mc = Color{ 132, 184, 230, 255 };
                 else if (mb.type == WATCHTOWER || mb.type == WARD_PYLON) mc = Color{ 164, 114, 224, 255 };
+                else if (mb.type == INFIRMARY) mc = Color{ 98, 214, 152, 255 };
                 else if (mb.type == FENCE) mc = Color{ 130, 126, 116, 175 };
                 DrawRectangle((int)(mmMapX + gx * cell), (int)(mmMapY + gy * cell),
                               (int)ceilf(cell), (int)ceilf(cell), mc);
@@ -3236,7 +3272,8 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
         TR("지휘 C", "Cmd C"),
         TR("의뢰 Q", "Quest Q"),
         TR("군사 M", "Mil M"),
-        TR("경제 Tab", "Econ"),
+        TR("경제", "Econ"),
+        TR("인구 P", "Pop P"),
         TR("시청", "Hall"),
         TR("광장", "Plaza"),
         TR("연대기 L", "Log L"),
@@ -3250,6 +3287,7 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
         ui.activePanel == PANEL_QUESTS,
         ui.activePanel == PANEL_MILITARY,
         ui.activePanel == PANEL_ECONOMY,
+        ui.activePanel == PANEL_POPULATION,
         ui.activePanel == PANEL_TOWNHALL,
         ui.activePanel == PANEL_PLAZA,
         ui.activePanel == PANEL_CHRONICLE,
@@ -3265,13 +3303,13 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
         }
         if (dockActive[i]) {
             Color acc = (i == 1) ? COLOR_SELECT : COLOR_GOLD;
-            DrawRectangle((int)ir.x + 12, (int)(ir.y + ir.height - 3.0f), (int)ir.width - 24, 3, acc);
-        } else if ((i == 9 && expandReady) || (i == 7 && gs.activeDrama.active) || (i == 8 && gs.campaignStage >= 4)) {
-            DrawCircle((int)(ir.x + ir.width - 9.0f), (int)ir.y + 8, 3.0f, COLOR_GOLD);
+            DrawRectangle((int)ir.x + 10, (int)(ir.y + ir.height - 3.0f), (int)ir.width - 20, 3, acc);
+        } else if ((i == 10 && expandReady) || (i == 8 && gs.activeDrama.active) || (i == 9 && gs.campaignStage >= 4) || (i == 5 && gs.emigrationWarningDays >= 2)) {
+            DrawCircle((int)(ir.x + ir.width - 8.0f), (int)ir.y + 8, 3.0f, (i == 5 && gs.emigrationWarningDays >= 2) ? GetSemanticBadColor() : COLOR_GOLD);
         }
         Color col = dockActive[i] ? ((i == 1) ? COLOR_SELECT : COLOR_GOLD)
                   : (hov ? COLOR_TEXT_LIGHT : Color{ 204, 208, 214, 255 });
-        DrawTextCentered(dockLabels[i], ir, 14.5f, col, dockActive[i] || hov, false);
+        DrawTextCentered(dockLabels[i], ir, 13.5f, col, dockActive[i] || hov, false);
     }
 
     // =========================================================================
@@ -3314,17 +3352,18 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
             TR("작물 +80 수확", "Produces +80 Plant"),
             TR("무기·갑옷 제작", "Crafts & Enhances")
         };
-        BuildingType cat3[4] = { PEASANT_HUT, ADVENTURER_LODGING, TAVERN, MEMORIAL };
-        const char* desc3[4] = {
+        BuildingType cat3[5] = { PEASANT_HUT, ADVENTURER_LODGING, TAVERN, MEMORIAL, INFIRMARY };
+        const char* desc3[5] = {
             TR("가문 거주 (Lv1~3)", "Family Home (Lv1-3)"),
             TR("모험가 숙박 (20g)", "Adventurer Inn (20g)"),
             TR("식사·휴식 (15g)", "Tavern (15g/visit)"),
-            TR("추모·사기·연금", "Fallen Morale/Pension")
+            TR("추모·사기·연금", "Fallen Morale/Pension"),
+            TR("질병 치료 · 방역", "Cures Disease · -60% Spread")
         };
 
         BuildingType* arr = (ui.buildCategory == 1) ? cat1 : (ui.buildCategory == 2 ? cat2 : cat3);
         const char** dArr = (ui.buildCategory == 1) ? desc1 : (ui.buildCategory == 2 ? desc2 : desc3);
-        int cnt = (ui.buildCategory == 1) ? 6 : (ui.buildCategory == 2 ? 3 : 4);
+        int cnt = (ui.buildCategory == 1) ? 6 : (ui.buildCategory == 2 ? 3 : 5);
         int gap = 10;
         int cardW = (MENU_W - 28 - gap * (cnt - 1)) / cnt;
         int sx = menuX + 14;
@@ -3343,15 +3382,15 @@ void DrawHUDAndPanels(const GameState& gs, const UIState& ui, Vector2 mousePos) 
             if (bIc && bIc->id > 0) {
                 DrawTexturePro(*bIc, Rectangle{ 0, 0, (float)bIc->width, (float)bIc->height },
                                Rectangle{ cr.x + 10.0f, cr.y + 10.0f, 28.0f, 28.0f }, Vector2{ 0, 0 }, 0.0f, WHITE);
-                DrawTextBold(GetBuildingName(bt), cr.x + 42.0f, cr.y + 14.0f, cnt >= 6 ? 13.0f : (cnt == 4 ? 14.5f : 16.0f), sel ? COLOR_GOLD : COLOR_TEXT_LIGHT);
+                DrawTextBold(GetBuildingNameSafe(bt), cr.x + 42.0f, cr.y + 14.0f, cnt >= 5 ? 13.0f : 16.0f, sel ? COLOR_GOLD : COLOR_TEXT_LIGHT);
             } else {
-                DrawCircle((int)cr.x + 14, (int)cr.y + 22, 5.0f, GetBuildingBaseColor(bt));
-                DrawTextBold(GetBuildingName(bt), cr.x + 25.0f, cr.y + 14.0f, cnt >= 6 ? 13.5f : (cnt == 4 ? 15.0f : 16.0f), sel ? COLOR_GOLD : COLOR_TEXT_LIGHT);
+                DrawCircle((int)cr.x + 14, (int)cr.y + 22, 5.0f, GetBuildingColorSafe(bt));
+                DrawTextBold(GetBuildingNameSafe(bt), cr.x + 25.0f, cr.y + 14.0f, cnt >= 5 ? 13.5f : 16.0f, sel ? COLOR_GOLD : COLOR_TEXT_LIGHT);
             }
-            int cost = GetBuildingCost(bt);
+            int cost = GetBuildingCostSafe(bt);
             DrawTextBold((std::to_string(cost) + "g").c_str(), cr.x + 12.0f, cr.y + 46.0f, 14.5f,
                          (gs.gold >= cost) ? COLOR_GOLD : COLOR_HEALTH);
-            DrawTextUI(dArr[i], cr.x + 12.0f, cr.y + 73.0f, cnt >= 6 ? 12.5f : 13.5f, COLOR_TEXT_MUTED);
+            DrawTextUI(dArr[i], cr.x + 12.0f, cr.y + 73.0f, cnt >= 5 ? 12.0f : 13.5f, COLOR_TEXT_MUTED);
         }
     }
 

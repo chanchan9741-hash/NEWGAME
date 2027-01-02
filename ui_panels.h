@@ -38,7 +38,8 @@ enum ActivePanel {
     PANEL_DUNGEON,
     PANEL_TILE,
     PANEL_CHRONICLE,
-    PANEL_CAMPAIGN
+    PANEL_CAMPAIGN,
+    PANEL_POPULATION
 };
 
 // M5-2: 4 Tactical Heatmap Overlay Lenses (T-19)
@@ -115,6 +116,8 @@ struct UIState {
     int partyPage = 0;   // Paging for 4+ Adventurer Parties
     int econTab = 0;     // 0=Finance & Roster, 1=30-Day Time-Series Charts
     int plazaTab = 0;    // 0=Imperial Exchange, 1=Citizen Quotas
+    int popTab = 0;      // 0=External Immigration & Policies, 1=Families & Births
+    int popFamilyPage = 0; // Paging for 4+ families in PANEL_POPULATION
     int selectedHeirloomIdx = 0;     // M4-2 Deep: Heirloom Vault browser index
     int selectedRecipientNpcId = -1; // M4-2 Deep: Chosen heirloom bestow recipient (-1 = auto)
     int selectedEnchantChoice = 0;   // M2 Deep: 0=Auto, 1=Venom, 2=Beast, 3=Crushing, 4=Vampiric
@@ -198,6 +201,7 @@ inline void ResetSessionTransientUI(UIState& ui) {
     ui.lastGroupTapTime = -10.0f;
     ui.pendingDeleteSlot = -1;
     ui.partyPage = 0;
+    ui.popFamilyPage = 0;
     ui.isDraggingBox = false;
     ui.isDraggingTaxSlider = false;
     ui.draggingAudioSlider = -1;

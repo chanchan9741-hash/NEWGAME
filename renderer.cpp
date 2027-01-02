@@ -458,6 +458,29 @@ void DrawMemorial(Vector2 pos, int fallenCount, float scale) {
     }
 }
 
+static void DrawInfirmary(Vector2 pos, float scale, float time) {
+    float glow = 0.78f + 0.22f * sinf(time * 4.5f);
+    if (DrawIsoBuildingSprite(GetAssets().bldHut2, pos, TILE_WIDTH * 1.14f, scale, 1.0f, Color{ 214, 246, 226, 255 })) {
+        // Crisp herbal clinic cross badge mounted cleanly on front gable
+        float bx = pos.x;
+        float by = pos.y - 34.0f * scale;
+        DrawRectangleRounded(Rectangle{ bx - 7.0f * scale, by - 7.0f * scale, 14.0f * scale, 14.0f * scale },
+                             0.25f, 4, Color{ 18, 28, 24, 232 });
+        DrawRectangleRoundedLinesEx(Rectangle{ bx - 7.0f * scale, by - 7.0f * scale, 14.0f * scale, 14.0f * scale },
+                                    0.25f, 4, 1.0f, Color{ 112, 226, 152, 220 });
+        Color crossCol = Color{ 112, 238, 156, (unsigned char)(250 * glow) };
+        DrawRectangle((int)(bx - 1.5f * scale), (int)(by - 4.5f * scale), (int)(3.0f * scale), (int)(9.0f * scale), crossCol);
+        DrawRectangle((int)(bx - 4.5f * scale), (int)(by - 1.5f * scale), (int)(9.0f * scale), (int)(3.0f * scale), crossCol);
+        return;
+    }
+    DrawIsometricBuilding(pos, 28.0f, Color{ 216, 212, 198, 255 }, scale * 0.94f);
+    Vector2 roof = { pos.x, pos.y - 28.0f * scale };
+    DrawIsometricBuilding(roof, 14.0f, Color{ 78, 134, 102, 255 }, scale * 0.80f);
+    Color crossCol = Color{ 104, 226, 148, (unsigned char)(245 * glow) };
+    DrawRectangle((int)(pos.x + 5.0f * scale), (int)(pos.y - 20.0f * scale), (int)(3.0f * scale), (int)(11.0f * scale), crossCol);
+    DrawRectangle((int)(pos.x + 1.0f * scale), (int)(pos.y - 16.0f * scale), (int)(11.0f * scale), (int)(3.0f * scale), crossCol);
+}
+
 static void DrawTavern(Vector2 pos, float scale, float time) {
     if (DrawIsoBuildingSprite(GetAssets().bldTavern, pos, TILE_WIDTH * 1.24f, scale, 2.0f)) {
         (void)time;
@@ -582,9 +605,18 @@ void DrawNPC(const NPC& npc, Vector2 pos, Color clothingColor, bool isBusy, floa
     }
 
     if (DrawModularUnitSprite(npc, pos, isBusy, time)) {
-        float topY = pos.y - (npc.isLord ? 44.0f : (npc.isAdventurer ? 41.0f : 38.0f));
+        float topY = pos.y - (npc.isLord ? 44.0f : (npc.isAdventurer ? 41.0f : (npc.ageStage == AGE_CHILD ? 28.0f : 38.0f)));
+        if (npc.isArrivingImmigrant) {
+            DrawTextPill(npc.isAdventurer ? TR("모험가", "Hero") : TR("이주민", "Migrant"),
+                         pos.x, topY - 12.0f, 10.5f, npc.isAdventurer ? COLOR_INN : COLOR_SURPLUS, Color{ 16, 18, 22, 232 });
+        }
         if (npc.hasFrostbite || npc.warmth < 25.0f) {
             DrawCircleLines((int)pos.x, (int)(topY + 10.0f), 8.5f, COLOR_WARMTH);
+        }
+        if (npc.illness != ILLNESS_NONE) {
+            float iPulse = 0.65f + 0.35f * sinf(time * 7.0f + (float)npc.id);
+            DrawCircle((int)(pos.x - 11.0f), (int)(topY + 4.0f), 3.6f, Color{ 232, 84, 88, (unsigned char)(240 * iPulse) });
+            DrawCircleLines((int)(pos.x - 11.0f), (int)(topY + 4.0f), 4.8f, Color{ 255, 210, 180, (unsigned char)(200 * iPulse) });
         }
         if (npc.isAdventurer) {
             float advMaxHp = fmaxf(1.0f, GetAdventurerMaxHp(npc));
@@ -1123,6 +1155,8 @@ void RenderWorldScene(const GameState &gs, const UIState &ui,
         DrawWardPylon(tilePos, b.wardMode, b.wardEnabled ? b.wardFuel : 0.0f, scale, time);
       } else if (b.type == MEMORIAL) {
         DrawMemorial(tilePos, gs.fallenHeroesCount, scale);
+      } else if (b.type == INFIRMARY) {
+        DrawInfirmary(tilePos, scale, time);
       } else if (b.type == TAVERN) {
         DrawTavern(tilePos, scale, time);
       } else if (b.type == ADVENTURER_LODGING) {
@@ -1185,6 +1219,17 @@ void RenderWorldScene(const GameState &gs, const UIState &ui,
       } else if (b.type != NONE && b.type != ROAD && b.type != FARMLAND &&
                  b.type != TOWN_SQUARE) {
         DrawIsometricBuilding(tilePos, b.height, b.color, scale);
+      }
+      // M6-2: Festive golden lanterns & confetti glow over Town Square during Seasonal Festivals
+      if (gs.festivalDaysLeft > 0 && b.type == TOWN_SQUARE && x == 20 && y == 20) {
+        for (int fl = 0; fl < 6; ++fl) {
+          float ang = time * 1.4f + (float)fl * 1.0472f;
+          float fx = tilePos.x + cosf(ang) * 26.0f;
+          float fy = tilePos.y - 16.0f + sinf(ang) * 11.0f - fabsf(sinf(time * 3.0f + (float)fl)) * 6.0f;
+          Color lc = (fl % 2 == 0) ? COLOR_GOLD : Color{ 255, 168, 92, 235 };
+          DrawCircle((int)fx, (int)fy, 3.0f, Color{ lc.r, lc.g, lc.b, 95 });
+          DrawCircle((int)fx, (int)fy, 1.6f, lc);
+        }
       }
 
       // Farmland Crops
@@ -1327,21 +1372,21 @@ void RenderWorldScene(const GameState &gs, const UIState &ui,
         Color ol = COLOR_GOLD;
         Color fill = Color{255, 255, 255, 28};
         if (ui.showBuildMenu) {
-          ol = canPlace ? GetBuildingBaseColor(ui.selectedType)
+          ol = canPlace ? GetBuildingColorSafe(ui.selectedType)
                         : Color{219, 68, 85, 255};
           fill = canPlace ? Color{255, 255, 255, 32} : Color{120, 20, 20, 96};
         }
         ol.a = (unsigned char)(pulse * 255);
         DrawIsometricTile(tilePos, fill, ol);
         if (ui.showBuildMenu && b.type == NONE) {
-          int bCost = GetBuildingCost(ui.selectedType);
+          int bCost = GetBuildingCostSafe(ui.selectedType);
           std::string tip;
           if (!safe) {
             tip = TR("건설 불가 (영토 밖)", "Outside Territory");
           } else if (dungeonHere) {
             tip = TR("건설 불가 (던전 유적)", "Blocked (Dungeon)");
           } else {
-            tip = std::string(GetBuildingName(ui.selectedType)) + " " +
+            tip = std::string(GetBuildingNameSafe(ui.selectedType)) + " " +
                   std::to_string(bCost) + "g";
           }
           DrawTextPill(tip.c_str(), tilePos.x, tilePos.y - 24.0f, 11.5f,
@@ -1758,12 +1803,59 @@ void RunCaptureScreens(const std::string &outDir, GameState &gs,
   }
   if (FamilyAccount *sf = FindFamilyAccount(gs, 1)) {
     sf->gold = 340.0f;
+    sf->birthProgress = 68.0f;
   }
   ClearInspectSelection(ui);
   ui.selectedTileX = 21;
   ui.selectedTileY = 18;
   ui.activePanel = PANEL_HOUSE;
   captureFrame("ingame_ko_house.png", false);
+
+  // 7c. M6-1 Population / Immigration / Family Reproduction Drawer (KO — Tab 0 & Tab 1)
+  gs.immigrantProgress = 64.0f;
+  gs.adventurerImmigrantProgress = 42.0f;
+  gs.totalBirths = 2;
+  gs.totalImmigrants = 4;
+  gs.totalMarriages = 1;
+  if (FamilyAccount *mf = FindFamilyAccount(gs, 2)) {
+    mf->gold = 125.0f;
+    mf->birthProgress = 82.0f;
+  }
+  ui.activePanel = PANEL_POPULATION;
+  ui.popTab = 0;
+  captureFrame("m61_population_imm.png", false);
+  ui.popTab = 1;
+  captureFrame("m61_population_fam.png", false);
+
+  // 7d. M6-2 Citizen Personal Traits, Stress, Illness, Infirmary & Seasonal Festival Showcase (KO)
+  Building infDemo;
+  infDemo.type = INFIRMARY;
+  infDemo.color = GetBuildingColorSafe(INFIRMARY);
+  infDemo.height = GetBuildingHeightSafe(INFIRMARY);
+  gs.grid[22][22] = infDemo;
+  gs.totalPatientsCured = 4;
+  gs.activeFestival = FESTIVAL_SPRING_SOWING;
+  gs.festivalDaysLeft = 2;
+  if (!gs.npcs.empty()) {
+    gs.npcs[0].personalTrait = PTRAIT_DILIGENT;
+    gs.npcs[0].stress = 74.0f;
+    gs.npcs[0].illness = ILLNESS_COLD;
+    gs.npcs[0].illnessDays = 1;
+    ui.selectedNpcIndex = 0;
+    ui.activePanel = PANEL_NPC;
+    captureFrame("m62_npc_traits.png", false);
+  }
+  ClearInspectSelection(ui);
+  ui.selectedTileX = 22;
+  ui.selectedTileY = 22;
+  ui.activePanel = PANEL_TILE;
+  captureFrame("m62_infirmary_festival.png", false);
+  gs.activeFestival = FESTIVAL_NONE;
+  gs.festivalDaysLeft = 0;
+  if (!gs.npcs.empty()) {
+    gs.npcs[0].illness = ILLNESS_NONE;
+    gs.npcs[0].stress = 12.0f;
+  }
 
   // 8. In-Game Monster, Dungeon & Tile Inspection Drawers (KO)
   Monster capMon = SpawnMonster(gs, ORC, gs.territoryLevel, 23, 21, 2);

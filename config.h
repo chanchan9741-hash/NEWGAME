@@ -24,6 +24,7 @@ struct BuildingConfig {
     BuildingSpec woodcutter        = { 150, 38.0f };
     BuildingSpec wardPylon         = { 350, 62.0f };
     BuildingSpec memorial          = { 180, 48.0f };
+    BuildingSpec infirmary         = { 260, 44.0f };
 
     int houseUpgradeLv2Gold = 250;
     int houseUpgradeLv2Wood = 20;
@@ -155,6 +156,26 @@ struct SimulationConfig {
     int rosterWinterFarm              = 0;
     int rosterWinterWood              = 3;
     int rosterWinterSmith             = 2;
+
+    // M6-1: Territory-Scaled Pop Caps, Compressed Lifecycle & Population Policies
+    int maxNpcsLv1                    = 32;
+    int maxNpcsLv2                    = 52;
+    int maxNpcsLv3                    = 76;
+    float childEndDay                 = 8.0f;
+    float youthEndDay                 = 20.0f;
+    float elderStartDay               = 80.0f;
+    float naturalRetireDay            = 110.0f;
+    int settlerCharterCost            = 120;
+    int settlerCharterDays            = 3;
+    int birthSubsidyCost              = 30;
+    float baseBirthDailyRate          = 20.0f;
+
+    // M6-2: Stress, Disease/Infirmary & Seasonal Festivals
+    int festivalCostGold              = 100;
+    int festivalCostFood              = 15;
+    int festivalDurationDays          = 2;
+    int infirmaryHealFee              = 10;
+    int sanitationCostGold            = 50;
 };
 
 struct MonsterSpec {

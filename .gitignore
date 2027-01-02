@@ -37,6 +37,7 @@
 # Build outputs & temporary test folders
 build/
 _tmp_cfg_test/
+_tmp_mods_test/
 
 # Runtime saves, settings, logs & test metadata
 saves/
@@ -49,3 +50,12 @@ settings.cfg
 *.gdoc
 *.gsheet
 *.gslides
+
+# Godot 4.7 C# generated cache & build artifacts
+godot/.godot/
+godot/bin/
+godot/obj/
+
+# Python bytecode cache
+__pycache__/
+*.pyc
